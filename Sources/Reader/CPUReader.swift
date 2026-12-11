@@ -40,7 +40,8 @@ final class CPUReader: ObservableObject {
 
     // Fixed for the machine's lifetime.
     private let eCoreCount: Int   // efficiency cores (perflevel1) — the low indices
-    private let pCoreCount: Int   // performance cores (perflevel0)
+    private let pCoreCount: Int   // performance cores
+    private let sCoreCount: Int   // "Super" cores (3-tier chips: perflevel0 = Super, 1 = Performance, 2 = Efficiency)
     private let chipName: String? // marketing name, e.g. "Apple M1 Pro"
     private let tempKeys: [String]
 
@@ -64,8 +65,18 @@ final class CPUReader: ObservableObject {
     private var powerObserver: NSObjectProtocol?
 
     init() {
-        eCoreCount = Sysctl.int("hw.perflevel1.logicalcpu") ?? 0
-        pCoreCount = Sysctl.int("hw.perflevel0.logicalcpu") ?? 0
+        // perflevel0 is always the fastest tier, the highest-numbered level is Efficiency. With three
+        // levels the middle one is Performance and level 0 is Super; with two, level 0 is Performance.
+        let levels = Sysctl.int("hw.nperflevels") ?? 0
+        if levels >= 3 {
+            sCoreCount = Sysctl.int("hw.perflevel0.logicalcpu") ?? 0
+            pCoreCount = Sysctl.int("hw.perflevel1.logicalcpu") ?? 0
+            eCoreCount = Sysctl.int("hw.perflevel2.logicalcpu") ?? 0
+        } else {
+            sCoreCount = 0
+            pCoreCount = Sysctl.int("hw.perflevel0.logicalcpu") ?? 0
+            eCoreCount = Sysctl.int("hw.perflevel1.logicalcpu") ?? 0
+        }
         chipName = Sysctl.string("machdep.cpu.brand_string")
         tempKeys = Self.discoverTemperatureKeys(smc)
 
@@ -134,6 +145,7 @@ final class CPUReader: ObservableObject {
         out.coreCount = cur.count
         out.efficiencyCoreCount = eCoreCount
         out.performanceCoreCount = pCoreCount
+        out.superCoreCount = sCoreCount
         out.chipName = chipName
         out.uptimeSeconds = Sysctl.uptime()
         out.thermalState = ProcessInfo.processInfo.thermalState
@@ -145,7 +157,8 @@ final class CPUReader: ObservableObject {
         // panel wants then: idle 100, no per-core bars, no cluster averages.
         if let prev = prevTicks,
            let load = CPULoad.between(previous: prev, current: cur,
-                                      efficiencyCores: eCoreCount, performanceCores: pCoreCount) {
+                                      efficiencyCores: eCoreCount, performanceCores: pCoreCount,
+                                      superCores: sCoreCount) {
             out.load = load
         }
         prevTicks = cur
@@ -171,6 +184,7 @@ final class CPUReader: ObservableObject {
         out.allFrequencyMHz = cachedFreq?.allMHz
         out.efficiencyFrequencyMHz = cachedFreq?.efficiencyMHz
         out.performanceFrequencyMHz = cachedFreq?.performanceMHz
+        out.superFrequencyMHz = cachedFreq?.superMHz
 
         info = out
     }

@@ -24,6 +24,7 @@ struct CPUInfo {
     var coreCount = 0
     var efficiencyCoreCount = 0
     var performanceCoreCount = 0
+    var superCoreCount = 0
 
     // Marketing name of the chip, from sysctl machdep.cpu.brand_string (e.g. "Apple M1 Pro").
     // nil when the key is unreadable.
@@ -68,6 +69,7 @@ struct CPUInfo {
     var allFrequencyMHz: Double? = nil
     var efficiencyFrequencyMHz: Double? = nil
     var performanceFrequencyMHz: Double? = nil
+    var superFrequencyMHz: Double? = nil
 
     // Read-only forwards, so the panels, the Control Center tiles and the menu-bar label keep reading
     // `info.usagePercent` rather than `info.load.usagePercent`. Nothing is computed here: each of these
@@ -77,6 +79,7 @@ struct CPUInfo {
     var idlePercent: Double         { load.idlePercent }
     var efficiencyPercent: Double?  { load.efficiencyPercent }
     var performancePercent: Double? { load.performancePercent }
+    var superPercent: Double?       { load.superPercent }
     var perCoreBusy: [Double]       { load.perCoreBusy }
     var usagePercent: Double        { load.usagePercent }
 }

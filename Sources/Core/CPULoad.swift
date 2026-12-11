@@ -34,6 +34,8 @@ struct CPULoad: Equatable {
     /// such cluster (an Intel Mac with a single performance level).
     var efficiencyPercent: Double? = nil
     var performancePercent: Double? = nil
+    /// Average busy % of the "Super" cores (M5 Pro/Max, M6…): the top tier above performance. nil on chips without one.
+    var superPercent: Double? = nil
 
     /// Busy % of every logical core, in host_processor_info order — efficiency cores at the low indices,
     /// performance cores after them (CPUReader's header records how that was verified). Empty until the
@@ -47,7 +49,8 @@ struct CPULoad: Equatable {
     /// holding the defaults above rather than a half-computed reading. A core count that changed between
     /// samples is the real case: the reader clears its baseline whenever polling resumes after a stop.
     static func between(previous: [CoreTicks], current: [CoreTicks],
-                        efficiencyCores: Int, performanceCores: Int) -> CPULoad? {
+                        efficiencyCores: Int, performanceCores: Int,
+                        superCores: Int = 0) -> CPULoad? {
         guard previous.count == current.count else { return nil }
 
         var sumUser = 0.0, sumSystem = 0.0, sumIdle = 0.0, sumTotal = 0.0
@@ -87,6 +90,11 @@ struct CPULoad: Equatable {
         if performanceCores > 0, efficiencyCores + performanceCores <= current.count {
             out.performancePercent = perCore[efficiencyCores..<(efficiencyCores + performanceCores)]
                 .reduce(0, +) / Double(performanceCores)
+        }
+        // Super cores (when present) come last: efficiency, then performance, then super.
+        let base = efficiencyCores + performanceCores
+        if superCores > 0, base + superCores <= current.count {
+            out.superPercent = perCore[base..<(base + superCores)].reduce(0, +) / Double(superCores)
         }
         return out
     }

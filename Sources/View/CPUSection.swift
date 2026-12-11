@@ -19,6 +19,7 @@ enum CPUPalette {
     static let idle = Color.gray.opacity(0.5)
     static let efficiency = Color.teal
     static let performance = Color.purple
+    static let superCore = Color.orange
 }
 
 struct CPUDetailView: View {
@@ -85,6 +86,8 @@ struct CPUDetailView: View {
     private var chipSubtitle: String? {
         guard let name = info.chipName, !name.isEmpty else { return nil }
         let e = info.efficiencyCoreCount, p = info.performanceCoreCount
+        let s = info.superCoreCount
+        if s > 0 && e > 0 && p > 0 { return "\(name) (\(s)S/\(p)P/\(e)E)" }
         return (e > 0 && p > 0) ? "\(name) (\(e)E/\(p)P)" : name
     }
 
@@ -146,6 +149,9 @@ struct CPUDetailView: View {
             }
             if let perf = info.performancePercent {
                 LegendRow(color: CPUPalette.performance, label: "Performance cores", value: pct(perf))
+            }
+            if let sup = info.superPercent {
+                LegendRow(color: CPUPalette.superCore, label: "Super cores", value: pct(sup))
             }
 
             LegendRow(color: thermalColor(info.thermalState), label: "Thermal",
@@ -257,7 +263,9 @@ struct CPUDetailView: View {
     /// rather than a misleading teal/purple division.
     private func coreColor(_ idx: Int) -> Color {
         guard info.efficiencyCoreCount > 0, info.performanceCoreCount > 0 else { return CPUPalette.user }
-        return idx < info.efficiencyCoreCount ? CPUPalette.efficiency : CPUPalette.performance
+        if idx < info.efficiencyCoreCount { return CPUPalette.efficiency }
+        if info.superCoreCount > 0, idx >= info.efficiencyCoreCount + info.performanceCoreCount { return CPUPalette.superCore }
+        return CPUPalette.performance
     }
 
     // MARK: Frequency
@@ -274,6 +282,9 @@ struct CPUDetailView: View {
                 }
                 if let perf = info.performanceFrequencyMHz {
                     LegendRow(color: CPUPalette.performance, label: "Performance cores", value: mhz(perf))
+                }
+                if let sup = info.superFrequencyMHz {
+                    LegendRow(color: CPUPalette.superCore, label: "Super cores", value: mhz(sup))
                 }
             }
         }

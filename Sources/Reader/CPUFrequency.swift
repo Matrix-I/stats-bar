@@ -22,6 +22,8 @@ final class CPUFrequency {
         let allMHz: Double
         let efficiencyMHz: Double
         let performanceMHz: Double
+        /// nil on chips without a Super tier.
+        let superMHz: Double?
     }
 
     private(set) var isAvailable = false
@@ -51,6 +53,10 @@ final class CPUFrequency {
 
     private var eTable: [Double] = []   // efficiency-cluster DVFS frequencies (MHz), index-aligned
     private var pTable: [Double] = []   // performance-cluster DVFS frequencies (MHz)
+    /// Three-tier chips (M6: Super PCPU + Performance MCPU cores sharing one PACC cluster) can't be
+    /// told apart from the per-cluster channels, so they're read from the per-core group instead,
+    /// where the channel name carries the tier (EACC_ECPU0, PACC0_PCPU0, PACC0_MCPU2).
+    private var perCore = false
 
     init() {
         setup()
@@ -77,7 +83,19 @@ final class CPUFrequency {
               let iterate = fn("IOReportIterate", IterateFn.self)
         else { return }
 
-        guard let ch = copyChannels("CPU Stats" as CFString, "CPU Complex Performance States" as CFString, 0, 0, 0)?.takeRetainedValue() else { return }
+        // Per-core group only when it distinguishes a middle tier ("MCPU"); otherwise the original
+        // per-cluster group, whose behaviour on two-tier chips is unchanged.
+        var group = "CPU Complex Performance States"
+        if let cores = copyChannels("CPU Stats" as CFString, "CPU Core Performance States" as CFString, 0, 0, 0)?.takeRetainedValue(),
+           let iter = fn("IOReportIterate", IterateFn.self) {
+            var hasMiddle = false
+            iter(cores, { c in
+                if (getName(c)?.takeUnretainedValue() as String? ?? "").contains("MCPU") { hasMiddle = true }
+                return 0
+            })
+            if hasMiddle { group = "CPU Core Performance States"; perCore = true }
+        }
+        guard let ch = copyChannels("CPU Stats" as CFString, group as CFString, 0, 0, 0)?.takeRetainedValue() else { return }
         var subbedRaw: Unmanaged<CFMutableDictionary>?
         guard let sub = createSub(nil, ch, &subbedRaw, 0, nil)?.takeRetainedValue() else { return }
 
@@ -115,15 +133,20 @@ final class CPUFrequency {
 
         var effWeighted = 0.0, effActive = 0.0
         var perfWeighted = 0.0, perfActive = 0.0
+        var superWeighted = 0.0, superActive = 0.0
+        let perCore = self.perCore
         let eTable = self.eTable, pTable = self.pTable
 
         iterate(delta, { ch in
             let name = getName(ch)?.takeUnretainedValue() as String? ?? ""
             // Per-cluster channels that track IDLE are the "*CPU" ones; skip the "*CPM" complex
             // variants (which report IDLE = 0 and a different distribution).
-            let isEff = name.hasPrefix("ECPU")
-            let isPerf = name.hasPrefix("PCPU")
-            guard isEff || isPerf else { return 0 }
+            // Per-core names: Efficiency = ECPU, Performance = MCPU, Super = PCPU. The per-cluster
+            // names (older chips) are plain ECPU* / PCPU*, where PCPU is the Performance tier.
+            let isEff = perCore ? name.contains("ECPU") : name.hasPrefix("ECPU")
+            let isSuper = perCore && name.contains("PCPU")
+            let isPerf = perCore ? name.contains("MCPU") : name.hasPrefix("PCPU")
+            guard isEff || isPerf || isSuper else { return 0 }
             let table = isEff ? eTable : pTable
             // max(0,) because this is a private symbol dlsym'd out of libIOReport, declared in no
             // header, and it returns a SIGNED Int32 — which is how a C API says "I can fail". Handing
@@ -138,6 +161,7 @@ final class CPUFrequency {
                 guard let idx = Self.dvfsIndex(sn), idx < table.count else { continue }  // skips IDLE/OFF/DOWN
                 let r = Double(stateResidency(ch, i))
                 if isEff { effWeighted += r * table[idx]; effActive += r }
+                else if isSuper { superWeighted += r * table[idx]; superActive += r }
                 else     { perfWeighted += r * table[idx]; perfActive += r }
             }
             return 0
@@ -145,9 +169,10 @@ final class CPUFrequency {
 
         let eff = effActive > 0 ? effWeighted / effActive : 0
         let perf = perfActive > 0 ? perfWeighted / perfActive : 0
-        let totalActive = effActive + perfActive
-        let all = totalActive > 0 ? (effWeighted + perfWeighted) / totalActive : 0
-        return Reading(allMHz: all, efficiencyMHz: eff, performanceMHz: perf)
+        let sup: Double? = superActive > 0 ? superWeighted / superActive : (perCore ? 0 : nil)
+        let totalActive = effActive + perfActive + superActive
+        let all = totalActive > 0 ? (effWeighted + perfWeighted + superWeighted) / totalActive : 0
+        return Reading(allMHz: all, efficiencyMHz: eff, performanceMHz: perf, superMHz: sup)
     }
 
     /// DVFS state names look like "V<n>P<m>"; n is the index into the voltage-states table. Non-DVFS
@@ -165,10 +190,13 @@ final class CPUFrequency {
     /// The pmgr node's voltage-states table for a cluster: 8-byte (rawPeriod, voltage) entries,
     /// little-endian; MHz = 65_536_000 / rawPeriod. Zero-period entries are dropped.
     private static func readVoltageStates(_ key: String) -> [Double] {
-        let entry = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceNameMatching("pmgr"))
-        guard entry != 0 else { return [] }
-        defer { IOObjectRelease(entry) }
-        guard let cf = IORegistryEntryCreateCFProperty(entry, key as CFString, kCFAllocatorDefault, 0)?.takeRetainedValue(),
+        // The tables sit on the pmgr node on older chips but on a child node on newer ones (M6), so
+        // search the whole IOService plane from the root rather than reading one named entry.
+        let root = IORegistryGetRootEntry(kIOMainPortDefault)
+        guard root != 0 else { return [] }
+        defer { IOObjectRelease(root) }
+        guard let cf = IORegistryEntrySearchCFProperty(root, kIOServicePlane, key as CFString, kCFAllocatorDefault,
+                                                       IOOptionBits(kIORegistryIterateRecursively)),
               let data = cf as? Data else { return [] }
         var freqs: [Double] = []
         data.withUnsafeBytes { raw in
