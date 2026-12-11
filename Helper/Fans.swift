@@ -46,9 +46,17 @@ final class Fans {
         for t in targets { try drive(fan: t.fan, to: t.rpm) }
     }
 
+    /// The mode key is `F<n>Md` on M1-era Macs but `F<n>md` on newer ones (e.g. M5/M6 Mac mini).
+    private func modeKey(_ fan: Int) -> String {
+        let upper = "F\(fan)Md"
+        if smc.exists(upper) { return upper }
+        let lower = "F\(fan)md"
+        return smc.exists(lower) ? lower : upper
+    }
+
     private func drive(fan: Int, to rpm: Double) throws {
         if smc.exists("Ftst") { try smc.writeUInt8("Ftst", 1) }
-        try smc.writeUInt8("F\(fan)Md", 1)
+        try smc.writeUInt8(modeKey(fan), 1)
         overridden.insert(fan)
         // The target write is retried briefly: on some Apple Silicon models the SMC takes a moment to
         // act on the mode change and refuses F<n>Tg until it has. Half a second is far longer than
@@ -66,8 +74,8 @@ final class Fans {
     /// all fans, not only the ones in `overridden` — at startup the set is empty but a previous
     /// instance of the helper may have died with fans still in manual mode.
     func restoreAuto() {
-        for fan in 0..<count where smc.exists("F\(fan)Md") {
-            do { try smc.writeUInt8("F\(fan)Md", 0) } catch { log("restoreAuto: \(error)") }
+        for fan in 0..<count where smc.exists(modeKey(fan)) {
+            do { try smc.writeUInt8(modeKey(fan), 0) } catch { log("restoreAuto: \(error)") }
         }
         if smc.exists("Ftst") {
             do { try smc.writeUInt8("Ftst", 0) } catch { log("restoreAuto: \(error)") }
