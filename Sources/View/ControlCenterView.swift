@@ -121,10 +121,16 @@ struct ControlCenterView: View {
     @ViewBuilder
     private var overview: some View {
         VStack(spacing: 6) {
-            OverviewRow(icon: .symbol(batterySymbol, batteryTint(batteryPercent)),
-                        label: "Battery", value: "\(pct(batteryPercent))%",
-                        valueColor: batteryTint(batteryPercent),
-                        charging: battery.info.isPluggedIn) { openDetail(.battery) }
+            if battery.info.hasBattery {
+                OverviewRow(icon: .symbol(batterySymbol, batteryTint(batteryPercent)),
+                            label: "Battery", value: "\(pct(batteryPercent))%",
+                            valueColor: batteryTint(batteryPercent),
+                            charging: battery.info.isPluggedIn) { openDetail(.battery) }
+            } else {
+                OverviewRow(icon: .symbol("bolt.fill", .secondary),
+                            label: "Power", value: "AC",
+                            valueColor: .secondary) { openDetail(.battery) }
+            }
 
             OverviewRow(icon: .symbol("cpu", .secondary),
                         label: "CPU", value: "\(pct(cpu.info.usagePercent))%",

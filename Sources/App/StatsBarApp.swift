@@ -367,6 +367,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         switch metric {
         case .battery:
             let info = batteryReader.info
+            if !info.hasBattery { return "Plugged in, no battery" }
             return "Battery \(roundedInt(info.chargePercent))%" + (info.isPluggedIn ? ", charging" : "")
         case .cpu:
             return "CPU \(roundedInt(cpuReader.info.usagePercent))%"
@@ -406,6 +407,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let info = batteryReader.info
         let macPct = roundedInt(info.chargePercent)
         let pct = showPercent ? 1 : 0
+
+        // Desktop Mac (no battery): a lone bolt, never "0%" or a battery outline.
+        if !info.hasBattery {
+            return ("nobattery", { desktopPowerMenuBarImage() })
+        }
 
         if showIPhone, let ios = iosReader.devices.first, let cp = ios.chargePercent {
             let phonePct = roundedInt(cp)

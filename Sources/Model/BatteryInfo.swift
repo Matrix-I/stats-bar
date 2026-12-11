@@ -74,6 +74,10 @@ struct BatteryInfo {
     /// charger power is the right signal; macOS keeps its own menu-bar bolt lit the same way.
     var isPluggedIn: Bool { externalConnected || isCharging }
 
+    /// False on a Mac with no battery (Mac mini / Studio / Pro): the registry reports no capacity or
+    /// voltage at all, so the UI shows a lone bolt instead of "0%".
+    var hasBattery: Bool { designCapacity > 0 || maxCapacity > 0 || voltageV > 0 || cycleCount > 0 }
+
     /// The percentage shown in the menu bar and detail panel. This is the calibrated State of
     /// Charge (what macOS's System Information reports and what reaches 100 % at full), NOT the
     /// raw mAh ratio AppleRawCurrentCapacity / AppleRawMaxCapacity — that raw ratio reads a few

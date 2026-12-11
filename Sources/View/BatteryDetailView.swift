@@ -181,7 +181,11 @@ struct BatteryDetailView: View {
                         }
                     }
                     // Marks the pinned/scrolling boundary, mirroring the one the footer opens with.
-                    Divider()
+                    // Skipped when the scroll area opens with its own ruled caption (no battery
+                    // block above "⚡ Power (live)"), which would otherwise stack a second line.
+                    if reader.info.hasBattery || reader.info.smcSystemTotalW == nil && reader.info.smcDCInW == nil {
+                        Divider()
+                    }
                 }
                 .padding(.horizontal, 14)
                 .padding(.top, 14)
@@ -201,6 +205,8 @@ struct BatteryDetailView: View {
         let i = reader.info
         VStack(alignment: .leading, spacing: 12) {
 
+            // No battery (Mac mini / Studio / Pro): hide every gauge row; only live power remains.
+            if i.hasBattery {
             // Header — the "🔋 Battery" title is centred on the line; the device name and the
             // show-more toggle are anchored to the trailing edge, overlaid on the same row (same
             // centred-title / right-aligned-control layout SectionCaption uses).
@@ -282,6 +288,7 @@ struct BatteryDetailView: View {
                         InfoRow(label: "Serial", value: i.serial)
                     }
                 }
+            }
             }
 
             // ⚡ Live power rails from the SMC — these tick every second, unlike the

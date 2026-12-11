@@ -303,3 +303,13 @@ func dualMenuBarImage(macPct: Int, macCharging: Bool, phonePct: Int, phoneChargi
     return img
 }
 
+
+/// Menu-bar glyph for a Mac with no battery: just a bolt (template, so it tints with the menu bar).
+@MainActor
+func desktopPowerMenuBarImage() -> NSImage {
+    let cfg = NSImage.SymbolConfiguration(pointSize: 13, weight: .semibold)
+    let img = NSImage(systemSymbolName: "bolt.fill", accessibilityDescription: "Plugged in")?
+        .withSymbolConfiguration(cfg) ?? NSImage(size: NSSize(width: 1, height: 1))
+    img.isTemplate = true
+    return img
+}
