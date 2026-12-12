@@ -40,7 +40,7 @@ struct SectionCaption<Trailing: View>: View {
                 Text(text)
                     .font(.system(size: 12, weight: .semibold))
                     .tracking(1.5)
-                    .foregroundStyle(.white)
+                    .foregroundStyle(.primary)
                     .fixedSize()
                 hairline
             }
@@ -146,7 +146,7 @@ struct LegendRow: View {
         HStack {
             RoundedRectangle(cornerRadius: 2).fill(color)
                 .frame(width: 9, height: 9)
-            Text(label).foregroundStyle(.white)
+            Text(label).foregroundStyle(.primary)
             Spacer()
             ValueText(value: value)
         }

@@ -86,7 +86,7 @@ private struct BluetoothDeviceRow: View {
             VStack(alignment: .leading, spacing: 1) {
                 Text(device.name)
                     .font(.system(size: 13))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(.primary)
                     .lineLimit(1)
                     .truncationMode(.tail)
                 if let detail = device.batteryDetail {
@@ -109,7 +109,7 @@ private struct BluetoothDeviceRow: View {
             Text("\(pct)%")
                 .font(.system(size: 13, weight: .semibold))
                 .monospacedDigit()
-                .foregroundStyle(pct <= 20 ? Color.red : Color.white)
+                .foregroundStyle(pct <= 20 ? Color.red : Color.primary)
         } else if !sourcesSettled {
             // The same "…" the hub uses for a metric that hasn't read yet, one level down. A GATT
             // read is a connect → discover → read round trip, so this is a real state and not a

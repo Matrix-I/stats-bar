@@ -146,11 +146,11 @@ struct ControlCenterView: View {
 
             OverviewRow(icon: .symbol("arrow.up.arrow.down", .secondary),
                         label: "Network", value: networkValue,
-                        valueColor: .white) { openDetail(.network) }
+                        valueColor: .primary) { openDetail(.network) }
 
             OverviewRow(icon: .image(Self.bluetoothGlyph),
                         label: "Bluetooth", value: bluetoothValue,
-                        valueColor: bluetoothReady ? .white : .secondary) { openDetail(.bluetooth) }
+                        valueColor: bluetoothReady ? .primary : .secondary) { openDetail(.bluetooth) }
         }
     }
 
@@ -270,7 +270,7 @@ private struct OverviewRow: View {
         Button(action: action) {
             HStack(spacing: 10) {
                 iconView.frame(width: 20, alignment: .center)
-                Text(label).foregroundStyle(.white)
+                Text(label).foregroundStyle(.primary)
                 Spacer(minLength: 8)
                 Text(value)
                     .fontWeight(.semibold)

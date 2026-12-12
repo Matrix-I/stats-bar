@@ -97,7 +97,7 @@ struct GPUDetailView: View {
                     }
                     .frame(width: 72, height: 72)
 
-                    Text(u.label).font(.system(size: 12, weight: .medium)).foregroundStyle(.white)
+                    Text(u.label).font(.system(size: 12, weight: .medium)).foregroundStyle(.primary)
                 }
             }
         }

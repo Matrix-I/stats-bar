@@ -66,7 +66,7 @@ struct CPUDetailView: View {
             if let subtitle = chipSubtitle {
                 Text(subtitle)
                     .font(.system(size: 13, weight: .medium))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(.primary)
                     .frame(maxWidth: .infinity, alignment: .center)
                     .padding(.bottom, 8)
             }
@@ -103,7 +103,7 @@ struct CPUDetailView: View {
             }
             .frame(width: 86, height: 86)
 
-            Text("Usage").font(.system(size: 13, weight: .medium)).foregroundStyle(.white)
+            Text("Usage").font(.system(size: 13, weight: .medium)).foregroundStyle(.primary)
         }
     }
 
@@ -124,7 +124,7 @@ struct CPUDetailView: View {
             }
             .frame(width: 86, height: 86)
 
-            Text("Temperature").font(.system(size: 13, weight: .medium)).foregroundStyle(.white)
+            Text("Temperature").font(.system(size: 13, weight: .medium)).foregroundStyle(.primary)
         }
     }
 

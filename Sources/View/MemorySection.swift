@@ -60,7 +60,7 @@ struct MemoryDetailView: View {
             if info.installed > 0 {
                 Text(totalText)
                     .font(.system(size: 13, weight: .medium))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(.primary)
                     .frame(maxWidth: .infinity, alignment: .center)
                     .padding(.bottom, 8)
             }
@@ -99,7 +99,7 @@ struct MemoryDetailView: View {
             }
             .frame(width: 86, height: 86)
 
-            Text("Pressure").font(.system(size: 13, weight: .medium)).foregroundStyle(.white)
+            Text("Pressure").font(.system(size: 13, weight: .medium)).foregroundStyle(.primary)
         }
     }
 
@@ -114,7 +114,7 @@ struct MemoryDetailView: View {
             }
             .frame(width: 86, height: 86)
 
-            Text("Usage").font(.system(size: 13, weight: .medium)).foregroundStyle(.white)
+            Text("Usage").font(.system(size: 13, weight: .medium)).foregroundStyle(.primary)
         }
     }
 
@@ -137,7 +137,7 @@ struct MemoryDetailView: View {
         // Used total + the proportional App | Wired | Compressed | Free bar.
         VStack(alignment: .leading, spacing: 6) {
             HStack(alignment: .firstTextBaseline) {
-                Text("Used").font(.system(size: 14)).foregroundStyle(.white)
+                Text("Used").font(.system(size: 14)).foregroundStyle(.primary)
                 Spacer()
                 Text(fmtGB(info.used))
                     .font(.system(size: 16, weight: .semibold))
