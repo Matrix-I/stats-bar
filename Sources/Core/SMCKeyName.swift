@@ -24,6 +24,22 @@ enum SMCKeyName {
         return hi * 62 + lo
     }
 
+    /// The GPU-die temperature keys out of every key name the SMC publishes: Apple Silicon's 4-char
+    /// `Tg..` family (lower-case g — `TG..` is a different, Intel-era namespace and is not matched).
+    /// Measured on an M6 with 18 keys, `Tg01 … Tg1h`, all `flt`, all within 0.07 °C of each other at
+    /// idle, so they are sensors on one die rather than separate zones worth showing apart. Empty when
+    /// the machine publishes none, which the caller treats as "no GPU temperature row" rather than
+    /// guessing at other chips' key names that were not observed here.
+    static func gpuThermalKeys(from all: [String]) -> [String] {
+        all.filter { $0.count == 4 && $0.hasPrefix("Tg") && index($0) != nil }.sorted()
+    }
+
+    /// The hottest believable reading in a set. A sensor that is unplugged or mid-wake can return 0 or
+    /// a large sentinel, and one of those must neither win the max nor be shown as the GPU's heat.
+    static func hottestPlausible(_ readings: [Double]) -> Double? {
+        readings.filter { $0 > 0 && $0 < 150 }.max()
+    }
+
     /// One CPU-die temperature key per thermal zone, in zone order, out of every key name the SMC
     /// publishes — or nil when the machine exposes no usable `Tp..` family (an Intel Mac), which is the
     /// caller's signal to probe the classic TC** keys instead.

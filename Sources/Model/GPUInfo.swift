@@ -16,6 +16,8 @@ struct GPUDevice: Identifiable, Equatable {
     /// non-Apple one, so far as this machine can show.
     let coreCount: Int?
     var stats: GPUStatistics
+    /// Hottest GPU-die sensor in °C; nil when the SMC publishes none or the panel is closed.
+    var temperatureC: Double? = nil
 }
 
 struct GPUInfo {

@@ -237,4 +237,34 @@ struct SMCKeyNameTests {
         // takes, which is precisely where a malformed name is most likely to turn up.
         #expect(SMCKeyName.cpuThermalKeys(from: ["Tp00", "Tp02", "Tp0Hxx"]) == ["Tp00", "Tp02"])
     }
+
+    // MARK: GPU thermal keys
+
+    /// The `Tg..` family an M6 publishes, as enumerated on this machine.
+    static let m6TgKeys = [
+        "Tg01", "Tg07", "Tg08", "Tg09", "Tg0a", "Tg0b", "Tg0c", "Tg0d", "Tg10",
+        "Tg17", "Tg1a", "Tg1b", "Tg1c", "Tg1d", "Tg1e", "Tg1f", "Tg1g", "Tg1h",
+    ]
+
+    @Test("gpuThermalKeys keeps the Tg family and nothing from the CPU or Intel namespaces")
+    func gpuKeysSelectTgOnly() {
+        // The unrelated keys are the point: a prefix check that ignored case would let `TG0P` in, and
+        // one that ignored length or the suffix alphabet would let junk into the per-tick read loop.
+        let all = Self.m1ProTpKeys + Self.m6TgKeys.reversed() + ["TG0P", "Tg", "Tg0", "Tg0!", "FNum"]
+        #expect(SMCKeyName.gpuThermalKeys(from: all) == Self.m6TgKeys.sorted())
+    }
+
+    @Test("gpuThermalKeys is empty when the SMC publishes no Tg keys")
+    func gpuKeysEmpty() {
+        #expect(SMCKeyName.gpuThermalKeys(from: Self.m1ProTpKeys).isEmpty)
+    }
+
+    @Test("hottestPlausible takes the max and ignores zero and sentinel readings")
+    func hottestPlausibleFilters() {
+        #expect(SMCKeyName.hottestPlausible([40.6, 41.2, 40.9]) == 41.2)
+        // 0 (dead sensor) and 255 (sentinel) would otherwise win a max or drag an average.
+        #expect(SMCKeyName.hottestPlausible([0, 40.6, 255]) == 40.6)
+        #expect(SMCKeyName.hottestPlausible([0, -5, 200]) == nil)
+        #expect(SMCKeyName.hottestPlausible([]) == nil)
+    }
 }

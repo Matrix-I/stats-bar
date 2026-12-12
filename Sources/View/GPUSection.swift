@@ -151,6 +151,11 @@ struct GPUDetailView: View {
                 }
             }
 
+            // Display GPU temperature if available
+            if let temp = info.primary?.temperatureC {
+                InfoRow(label: "Temperature", value: String(format: "%.1f°C", temp))
+            }
+
             // A second accelerator is real on the dual-GPU Intel Macs. The rings above describe the
             // first one; the rest get a row each rather than being dropped, because "which GPU is
             // this reading from" is otherwise unanswerable from the panel.

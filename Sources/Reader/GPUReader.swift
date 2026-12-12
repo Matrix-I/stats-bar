@@ -26,6 +26,9 @@ final class GPUReader: ObservableObject {
     private var panelOpen = false
     private var itemVisible = true
     private let power = GPUPowerMeter()
+    private let smc = SMC.shared
+    /// Enumerating every SMC key is slow, so the GPU temperature keys are found once, on first use.
+    private lazy var gpuTempKeys = SMCKeyName.gpuThermalKeys(from: smc.allKeyNames())
 
     /// Held across ticks rather than rebuilt from `info`, so a tick that fails to read the registry
     /// leaves the chart showing what it had instead of dropping a notch to zero.
@@ -89,6 +92,13 @@ final class GPUReader: ObservableObject {
         // would read as an idle GPU.
         if let util = out.devices.first?.stats.deviceUtilization { history.append(util) }
         out.history = history
+
+        // Popover-only like the watts below: the glyph doesn't show it, so don't pay the SMC reads.
+        // Only the first device gets it — the Tg.. family is the Apple Silicon GPU, and labelling a
+        // second (Intel dual-GPU) accelerator with it would be a guess.
+        if panelOpen, !out.devices.isEmpty {
+            out.devices[0].temperatureC = SMCKeyName.hottestPlausible(gpuTempKeys.compactMap { smc.readFloat($0) })
+        }
 
         // Watts are popover-only: the glyph doesn't show them, and the subscription is the one part
         // of this reader that costs more than a single registry read.
