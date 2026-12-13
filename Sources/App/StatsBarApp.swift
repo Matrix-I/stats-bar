@@ -23,7 +23,7 @@ import SwiftUI
 import AppKit
 
 @MainActor
-final class AppDelegate: NSObject, NSApplicationDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     // Readers live here (not as @StateObject on the App) since the status items, not a SwiftUI
     // scene, own the UI now. They keep polling for the whole app lifetime.
     private let batteryReader = BatteryReader()
@@ -42,25 +42,86 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let fanController = FanController()
     private let updater = Updater()
 
-    /// One toggleable metric's menu-bar item: its status item, its detail popover, the UserDefaults
-    /// key that shows/hides it, and — for the items whose glyph carries a live number — a builder for
-    /// that glyph. `glyph` returns a cheap cache key describing the current inputs plus a thunk that
-    /// renders the NSImage; refreshLabels renders only when the key changed (the builders do real CG
-    /// drawing + SF Symbol loads) and skips the probe entirely for a hidden item. `glyph` is nil for a
-    /// static glyph (Bluetooth), which is set once at creation instead.
+    /// One clickable segment inside the unified menu-bar status item. Hosts a single glyph image
+    /// centered inside its hit target, draws a subtle selection pill while its popover is open,
+    /// and forwards Cmd-clicks to `super` so Cmd-dragging the status item in the menu bar still works.
+    private final class StatusBarSegmentView: NSView {
+        private let imageView = NSImageView()
+        private let onClick: () -> Void
+
+        var image: NSImage? {
+            get { imageView.image }
+            set { imageView.image = newValue }
+        }
+
+        var isHighlighted: Bool = false {
+            didSet {
+                if oldValue != isHighlighted { needsDisplay = true }
+            }
+        }
+
+        init(image: NSImage? = nil, onClick: @escaping () -> Void) {
+            self.onClick = onClick
+            super.init(frame: .zero)
+            autoresizingMask = [.height]
+            imageView.image = image
+            imageView.imageScaling = .scaleNone
+            imageView.imageAlignment = .alignCenter
+            imageView.translatesAutoresizingMaskIntoConstraints = false
+            addSubview(imageView)
+            NSLayoutConstraint.activate([
+                imageView.centerXAnchor.constraint(equalTo: centerXAnchor),
+                imageView.centerYAnchor.constraint(equalTo: centerYAnchor),
+            ])
+        }
+
+        @available(*, unavailable)
+        required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+        override func draw(_ dirtyRect: NSRect) {
+            super.draw(dirtyRect)
+            guard isHighlighted else { return }
+            let pill = bounds.insetBy(dx: 1, dy: 2)
+            let radius = min(pill.height / 2, 7)
+            NSColor.labelColor.withAlphaComponent(0.18).setFill()
+            NSBezierPath(roundedRect: pill, xRadius: radius, yRadius: radius).fill()
+        }
+
+        override func hitTest(_ point: NSPoint) -> NSView? {
+            // Let NSStatusBarButton handle every click natively (including Cmd-drag). On macOS
+            // 15+/26+/27, NSSceneStatusItem delivers synthetic clicks whose `locationInWindow` is
+            // the centre of the status item rather than the cursor; routing clicks through the
+            // button's action and reading `NSEvent.mouseLocation` recovers the real segment.
+            nil
+        }
+
+        override func isAccessibilityElement() -> Bool { true }
+        override func accessibilityRole() -> NSAccessibility.Role? { .button }
+        override func accessibilityPerformPress() -> Bool {
+            onClick()
+            return true
+        }
+    }
+
+    /// Identifies each segment in `layoutMenuBar`: either a toggleable metric or the rightmost main
+    /// Control Center hub.
+    private enum SegmentID: Hashable {
+        case metric(StatMetric)
+        case main
+    }
+
+    /// One toggleable metric's menu-bar item: its segment view inside the unified status item, its
+    /// detail popover, the UserDefaults key that shows/hides it, and — for the items whose glyph
+    /// carries a live number — a builder for that glyph. `glyph` returns a cheap cache key
+    /// describing the current inputs plus a thunk that renders the NSImage; refreshLabels renders
+    /// only when the key changed (the builders do real CG drawing + SF Symbol loads) and skips the
+    /// probe entirely for a hidden item. `glyph` is nil for a static glyph (Bluetooth), which is set
+    /// once at creation instead.
     private struct MetricItem {
-        let statusItem: NSStatusItem
+        let segment: StatusBarSegmentView
         let popover: NSPopover
         let visibilityKey: String
         let glyph: (() -> (key: String, render: () -> NSImage)?)?
-        let actionTarget: ControlActionTarget
-    }
-
-    /// A retained target for an NSControl's target/action that forwards to a Swift closure.
-    private final class ControlActionTarget: NSObject {
-        private let handler: () -> Void
-        init(_ handler: @escaping () -> Void) { self.handler = handler }
-        @objc func fire() { handler() }
     }
 
     /// The toggleable metrics, keyed by StatMetric. Built in applicationDidFinishLaunching, then
@@ -70,16 +131,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// Last glyph cache key per metric, so refreshLabels rebuilds a status-item image only when its
     /// inputs actually change instead of every ~1 Hz tick. Main-thread only (refreshLabels runs on
-    /// RunLoop.main). An entry exists iff the current button.image was rendered from that key, so a
+    /// RunLoop.main). An entry exists iff the current segment.image was rendered from that key, so a
     /// hidden→shown item whose value never moved keeps its already-correct image without a rebuild.
     private var lastGlyphKey: [StatMetric: String] = [:]
 
-    private var controlCenterItem: NSStatusItem!
-    private var controlCenterActionTarget: ControlActionTarget?
+    /// Single unified status item that hosts every visible metric segment to the LEFT of the main
+    /// Control Center segment. macOS provides no API to constrain the relative positions of separate
+    /// NSStatusItems, so separate items drift randomly to the left or right of main across toggles
+    /// and relaunches; hosting them in one status item makes the invariant structural.
+    private var statusItem: NSStatusItem!
+    private var controlCenterSegment: StatusBarSegmentView!
     private let controlCenterPopover = NSPopover()
+    private var lastLayout: MenuBarLayout<SegmentID>?
 
     private var allPopovers: [NSPopover] {
         [controlCenterPopover] + StatMetric.allCases.compactMap { metricItems[$0]?.popover }
+    }
+
+    private var allSegments: [StatusBarSegmentView] {
+        StatMetric.allCases.compactMap { metricItems[$0]?.segment } + [controlCenterSegment].compactMap { $0 }
     }
 
     /// Refreshes the live status-item glyphs ~1 Hz (cheap to rebuild; the readers update at that rate
@@ -137,9 +207,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // Menu-bar-only app: no Dock icon, no app menu (the .app bundle also sets LSUIElement).
         NSApp.setActivationPolicy(.accessory)
 
-        // The Control Center is created first (leftmost) and is the one item with no visibility
-        // toggle — it's the always-present hub for turning the others back on. Its glyph carries no
-        // live number, so it's set once here rather than rebuilt each second in refreshLabels.
+        // A single NSStatusItem hosts every visible metric segment on the LEFT and the Control
+        // Center ("main") hub on the RIGHT, so macOS can never scatter metrics across both sides
+        // of main or wedge another app's icon in between.
+        statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+        statusItem.autosaveName = "StatsBarUnified"
+        if let button = statusItem.button {
+            button.target = self
+            button.action = #selector(handleStatusBarClick)
+            button.sendAction(on: [.leftMouseDown])
+            // Individual segments draw their own selection pill when their popover is open, so
+            // suppress the whole-bar button flash.
+            (button.cell as? NSButtonCell)?.highlightsBy = []
+        }
+
+        // The Control Center hub is always visible on the right edge of the bar — it's the
+        // always-present anchor for turning metrics back on. Its glyph carries no live number, so
+        // it's set once here rather than rebuilt each second in refreshLabels.
         configure(popover: controlCenterPopover,
                   root: ControlCenterView(battery: batteryReader, cpu: cpuReader, gpu: gpuReader,
                                           memory: memoryReader,
@@ -151,17 +235,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                                               self?.closeAll()
                                               self?.updater.checkForUpdates()
                                           }))
-        let (ccItem, ccTarget) = makeStatusItem(image: controlCenterMenuBarImage()) { [weak self] in
+        controlCenterSegment = StatusBarSegmentView(image: controlCenterMenuBarImage()) { [weak self] in
             guard let self else { return }
-            self.toggle(self.controlCenterPopover, item: self.controlCenterItem)
+            self.toggle(self.controlCenterPopover, anchor: self.controlCenterSegment)
         }
-        controlCenterItem = ccItem
-        controlCenterActionTarget = ccTarget
-        controlCenterItem.button?.setAccessibilityLabel("Control Center")
+        controlCenterSegment.setAccessibilityLabel("Control Center")
+        statusItem.button?.addSubview(controlCenterSegment)
 
-        // The toggleable metrics, in menu-bar order (StatMetric's declaration order). Each pairs
-        // its reader-typed detail view with the glyph builder refreshLabels rebuilds each tick; the
-        // Bluetooth glyph is static, so it's passed as a one-shot image with no live builder.
+        // The toggleable metrics, laid out strictly to the left of Control Center (Bluetooth →
+        // Network → Memory → GPU → CPU → Battery → Main). Each pairs its reader-typed detail view
+        // with the glyph builder refreshLabels rebuilds each tick; the Bluetooth glyph is static,
+        // so it's passed as a one-shot image with no live builder.
         addMetric(.battery, key: "showBatteryItem",
                   root: BatteryDetailView(reader: batteryReader, iosReader: iosReader, androidReader: androidReader,
                                           fanController: fanController),
@@ -198,7 +282,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                   root: BluetoothDetailView(reader: bluetoothReader),
                   staticImage: bluetoothMenuBarImage())
         // Static glyph, so refreshLabels never revisits it — label it once, here.
-        metricItems[.bluetooth]?.statusItem.button?.setAccessibilityLabel(accessibilityLabel(for: .bluetooth))
+        metricItems[.bluetooth]?.segment.setAccessibilityLabel(accessibilityLabel(for: .bluetooth))
 
         updateSettingsCache()
         defaultsObserver = NotificationCenter.default.addObserver(
@@ -231,53 +315,57 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         host.sizingOptions = [.preferredContentSize]
         popover.behavior = .applicationDefined
         popover.animates = false
+        popover.delegate = self
         popover.contentViewController = host
     }
 
-    /// Creates a variable-length status item wired to `onClick` through a retained closure target.
-    private func makeStatusItem(image: NSImage? = nil, onClick: @escaping () -> Void) -> (item: NSStatusItem, target: ControlActionTarget) {
-        let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
-        let target = ControlActionTarget(onClick)
-        item.button?.target = target
-        item.button?.action = #selector(ControlActionTarget.fire)
-        if let image { item.button?.image = image }
-        return (item, target)
-    }
-
-    /// Builds one toggleable metric's popover + status item and records it in `metricItems`.
+    /// Builds one toggleable metric's popover + segment view and records it in `metricItems`.
     private func addMetric<Root: View>(_ metric: StatMetric, key: String, root: Root,
                                        staticImage: NSImage? = nil,
                                        glyph: (() -> (key: String, render: () -> NSImage)?)? = nil) {
         let popover = NSPopover()
         configure(popover: popover, root: root)
-        let (statusItem, target) = makeStatusItem(image: staticImage) { [weak self] in self?.toggleMetric(metric) }
-        metricItems[metric] = MetricItem(statusItem: statusItem, popover: popover,
-                                         visibilityKey: key, glyph: glyph, actionTarget: target)
+        let segment = StatusBarSegmentView(image: staticImage) { [weak self] in self?.toggleMetric(metric) }
+        statusItem.button?.addSubview(segment)
+        metricItems[metric] = MetricItem(segment: segment, popover: popover,
+                                         visibilityKey: key, glyph: glyph)
     }
 
     private func toggleMetric(_ metric: StatMetric) {
         guard let m = metricItems[metric] else { return }
-        toggle(m.popover, item: m.statusItem)
+        toggle(m.popover, anchor: m.segment)
+    }
+
+    @objc private func handleStatusBarClick() {
+        guard let button = statusItem.button, let window = button.window, let layout = lastLayout else { return }
+        // Read the real cursor position in screen coordinates rather than the synthetic event
+        // location NSSceneStatusItem fabricates at the centre of the status item.
+        let windowPoint = window.convertPoint(fromScreen: NSEvent.mouseLocation)
+        let localPoint = button.convert(windowPoint, from: nil)
+        switch layout.segmentID(atX: localPoint.x) {
+        case .main:
+            toggle(controlCenterPopover, anchor: controlCenterSegment)
+        case .metric(let metric):
+            toggleMetric(metric)
+        }
     }
 
     /// Opens a metric's detail popover from the Control Center overview. Anchors to that metric's
-    /// own menu-bar item when it's visible, otherwise to the Control Center button — so tapping a
-    /// row works even for an item the user has hidden. Mirrors `toggle`'s single-popover + activate
-    /// sequencing so the opened popover is focused and every other one is closed cleanly.
+    /// own menu-bar segment when it's visible, otherwise to the Control Center segment — so tapping
+    /// a row works even for an item the user has hidden. Mirrors `toggle`'s single-popover +
+    /// activate sequencing so the opened popover is focused and every other one is closed cleanly.
     private func presentDetail(_ metric: StatMetric) {
         guard let m = metricItems[metric] else { return }
-        let anchor: NSStatusItem = m.statusItem.isVisible ? m.statusItem : controlCenterItem
-        guard let button = anchor.button else { return }
-        present(m.popover, from: button)
+        let anchor: StatusBarSegmentView = !m.segment.isHidden ? m.segment : controlCenterSegment
+        present(m.popover, from: anchor)
     }
 
-    private func toggle(_ popover: NSPopover, item: NSStatusItem) {
+    private func toggle(_ popover: NSPopover, anchor: StatusBarSegmentView) {
         if popover.isShown {
             popover.performClose(nil)
             return
         }
-        guard let button = item.button else { return }
-        present(popover, from: button)
+        present(popover, from: anchor)
     }
 
     /// The one authoritative popover-presentation sequence, shared by `toggle` and `presentDetail`.
@@ -287,17 +375,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// activates the app FIRST — before show, using the cooperative-activation API on macOS 14+ where
     /// the ignoringOtherApps variant is deprecated and unreliable — then shows, then keys the popover
     /// window on the next run-loop turn, by which point activation has taken effect so makeKey() sticks.
-    private func present(_ popover: NSPopover, from button: NSStatusBarButton) {
+    private func present(_ popover: NSPopover, from anchor: StatusBarSegmentView) {
         for other in allPopovers where other !== popover { other.performClose(nil) }
+        for seg in allSegments { seg.isHighlighted = (seg === anchor) }
         if #available(macOS 14.0, *) { NSApp.activate() } else { NSApp.activate(ignoringOtherApps: true) }
-        popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
-        DispatchQueue.main.async {
+        popover.show(relativeTo: anchor.bounds, of: anchor, preferredEdge: .minY)
+        // AppKit's NSPopover and NSStatusBarButton highlight the entire NSStatusItem while a
+        // popover is shown from it, which draws an outer capsule around every icon in the group.
+        // Clear it so only the clicked segment's own pill highlights.
+        statusItem.button?.highlight(false)
+        DispatchQueue.main.async { [weak self] in
+            self?.statusItem.button?.highlight(false)
             popover.contentViewController?.view.window?.makeKey()
         }
     }
 
     private func closeAll() {
         for p in allPopovers where p.isShown { p.performClose(nil) }
+    }
+
+    func popoverDidClose(_ notification: Notification) {
+        if !allPopovers.contains(where: \.isShown) {
+            for seg in allSegments { seg.isHighlighted = false }
+        }
     }
 
     /// The reader behind a metric's menu-bar item, so refreshLabels can forward item visibility to it.
@@ -334,13 +434,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         for metric in StatMetric.allCases {
             guard let m = metricItems[metric] else { continue }
             let visible = metricVisibility[metric] ?? true
-            // Assign only on a real change. The setter is NOT free when the value is unchanged:
-            // NSSceneStatusItem routes every assignment through -[NSStatusItemScene updateSettings:]
-            // and re-persists the item's autosave position, so an unconditional write at 1 Hz posts a
-            // UserDefaults change (and wakes the observer) every single tick.
-            if m.statusItem.isVisible != visible {
-                m.statusItem.isVisible = visible
-            }
+            m.segment.isHidden = !visible
             // Let the reader stop polling when its item is hidden (and its popover closed): with
             // nothing on screen there's no reason to keep reading. Idempotent — the reader no-ops when
             // the flag is unchanged — so calling it every ~1 Hz tick is cheap.
@@ -353,12 +447,41 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             guard visible else { continue }
             guard let probe = m.glyph, let (key, render) = probe() else { continue }
             guard lastGlyphKey[metric] != key else { continue }
-            m.statusItem.button?.image = render()
+            m.segment.image = render()
             // Every glyph key is a superset of the values its VoiceOver label reads, so refreshing
             // the label here keeps it in step with the image without rebuilding a string each tick.
-            m.statusItem.button?.setAccessibilityLabel(accessibilityLabel(for: metric))
+            m.segment.setAccessibilityLabel(accessibilityLabel(for: metric))
             lastGlyphKey[metric] = key
         }
+
+        relayoutStatusBar()
+    }
+
+    /// Recomputes segment frames inside the unified status item so every visible metric sits
+    /// strictly to the left of Control Center ("main") in canonical left-to-right order:
+    /// Bluetooth → Network → Memory → GPU → CPU → Battery → Main.
+    private func relayoutStatusBar() {
+        guard let button = statusItem.button else { return }
+        let visibleMetrics: [(id: SegmentID, contentWidth: CGFloat)] = StatMetric.allCases
+            .reversed()
+            .compactMap { metric in
+                guard let m = metricItems[metric], !m.segment.isHidden else { return nil }
+                return (.metric(metric), m.segment.image?.size.width ?? 0)
+            }
+        let mainWidth = controlCenterSegment.image?.size.width ?? 0
+        let layout = layoutMenuBar(metrics: visibleMetrics, main: (.main, mainWidth))
+        guard layout != lastLayout else { return }
+        lastLayout = layout
+
+        let barHeight = button.bounds.height > 0 ? button.bounds.height : NSStatusBar.system.thickness
+        for frame in layout.metricFrames {
+            if case .metric(let metric) = frame.id, let seg = metricItems[metric]?.segment {
+                seg.frame = NSRect(x: frame.x, y: 0, width: frame.width, height: barHeight)
+            }
+        }
+        controlCenterSegment.frame = NSRect(x: layout.mainFrame.x, y: 0,
+                                            width: layout.mainFrame.width, height: barHeight)
+        statusItem.length = layout.totalWidth
     }
 
     /// The VoiceOver label for a live metric's status item, describing what its glyph is showing.
