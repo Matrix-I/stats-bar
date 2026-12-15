@@ -69,8 +69,15 @@ OLD="${2:?usage: check_signing_continuity.sh <new-code> <previous-code> | --judg
 SEAL="$(codesign --verify --deep --strict "$NEW" 2>&1)" \
     || fail "the new build's code signature seal is broken — modified after signing, refusing to compare:
    $SEAL"
-OLD_REQ="$(requirement "$OLD")"
-judge "$(requirement "$NEW")" "$OLD_REQ"
+# requirement() is read into a variable in its own statement and failed explicitly. As a bare assignment
+# its non-zero exit (codesign -d -r- on unsigned code, e.g. a previous release asset uploaded by hand)
+# would end the script under set -e with empty stderr, before judge could explain anything. The previous
+# release is never seal-verified, so this is where an unsigned one first shows up.
+OLD_REQ="$(requirement "$OLD")" \
+    || fail "could not read the previous code's designated requirement ($OLD) — is it signed?"
+NEW_REQ="$(requirement "$NEW")" \
+    || fail "could not read the new code's designated requirement ($NEW) — is it signed?"
+judge "$NEW_REQ" "$OLD_REQ"
 # Exit 3 is codesign's "failed to satisfy"; any other failure is reported the same way, since either way
 # the new code has not been shown to meet the requirement users' grants are keyed to.
 SATISFY="$(codesign --verify --deep --strict -R="$OLD_REQ" "$NEW" 2>&1)" \

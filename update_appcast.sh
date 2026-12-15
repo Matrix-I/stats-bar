@@ -97,6 +97,15 @@ case "$VERSION" in
     *-SNAPSHOT) fail "$DMG is a SNAPSHOT build ($VERSION) — drop the suffix in build_app.sh and rebuild" ;;
 esac
 
+# The file name has to be the one the bundle's version implies. appcast.yml downloads the DMG of the
+# PUBLISHED tag, and the identity check below excludes v$VERSION from "previous releases": if the tag and
+# the bundle disagree (release v2.15.0 carrying a 2.15.1 bundle) the release it picks as "previous" can be
+# the one being published, so the DMG would be compared with itself and pass vacuously. The enclosure URL
+# below is also built from this basename plus VERSION, so a disagreement would put a URL in the feed for
+# an asset the check never looked at.
+[ "$(basename "$DMG")" = "StatsBar-v$VERSION.dmg" ] \
+    || fail "$(basename "$DMG") does not match its bundle version $VERSION (expected StatsBar-v$VERSION.dmg) — the release tag and the packaged app disagree"
+
 # Sparkle compares CFBundleVersion, not the marketing string. These two agreeing is what makes the item's
 # <sparkle:version> mean what the rest of the file claims it means.
 [ "$BUNDLE_VERSION" = "$VERSION" ] \

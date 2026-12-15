@@ -24,7 +24,8 @@
 - The identity check runs inside `update_appcast.sh` (via `check_previous_identity.sh`, while the DMG is mounted), so the separate "Same identity" step in `appcast.yml` was removed; `appcast.yml` also refuses to run while another `release/appcast-*` PR is open (`check_no_open_appcast_pr.sh`).
 - `release.yml` refuses a `workflow_dispatch` from any ref but `main` and uploads the DMG artifact only on a tag push.
 - `APPCAST_ASSET_BASE_URL` (test-only) moves only the size check; the enclosure URL is always `https://github.com/...`.
-- `scripts/release/test.sh` has 52 tests, not 41, and covers the `check_previous_identity.sh` success path with ad-hoc fixtures and a `gh` stub.
+- `update_appcast.sh` refuses a DMG whose file name is not `StatsBar-v<bundle version>.dmg` (a tag/bundle mismatch would let the identity check compare the DMG with itself); `check_signing_continuity.sh` fails with a message when a designated requirement cannot be read. Both added in a user-requested fix round after the review.
+- `scripts/release/test.sh` has 54 tests, not 41, and covers the `check_previous_identity.sh` success path with ad-hoc fixtures and a `gh` stub.
 
 ## Scope Map
 Invariant: **a release that reaches users is signed with the same designated requirement as the previous release, carries the version its tag names, and its appcast item is signed with the key whose public half is the shipped `SUPublicEDKey`.**
@@ -1017,7 +1018,7 @@ jobs:
 
   To "Keep signing with the stable identity", add this sentence: "Both workflows now enforce this: `check_signing_continuity.sh` refuses any build whose designated requirement differs from the last published release, which also catches a re-created certificate with the same name."
 - [ ] Repository setup checklist. These are user-performed settings, needed before the e2e run; the executor lists them in its report and does not change any setting:
-  1. Environment `release` exists (`gh api repos/Matrix-I/stats-bar/environments/release`) but has no protection yet: add a required reviewer (the maintainer) and set deployment branches and tags to selected rules: tag `v*` and branch `main`. Do this before the branch with the workflows is pushed, since until then any branch's workflow can read the secrets.
+  1. Environment `release` exists (`gh api repos/Matrix-I/stats-bar/environments/release`) but has no protection yet: add a required reviewer (the maintainer) and set deployment branches and tags to selected rules: tag `v*` and branch `main`. Also add a tag ruleset restricting who may create `v*` tags (the workflow's own guards live in the file at the tag being run). Do this before the branch with the workflows is pushed, since until then any branch's workflow can read the secrets.
   2. The three secrets exist (`gh secret list -R Matrix-I/stats-bar -e release`). Confirm with the user how each was produced: `SIGN_CERT_P12_BASE64` is base64 of a `.p12` holding the `StatsBar Local` certificate and its private key; `SIGN_CERT_PASSWORD` is that `.p12`'s password; `SPARKLE_ED_KEY` is the single base64 line printed into the file by `.sparkle-tools/generate_keys -x <file>` (a 32-, 64- or 96-byte key once decoded — `sparkle_public_key.sh` refuses anything else, such as PEM). If `SPARKLE_ED_KEY` cannot be confirmed, expect the first published release to wait on a re-run of `appcast.yml` after the secret is fixed; nothing is spliced before the key check passes.
   3. Turn on Settings ▸ Actions ▸ General ▸ "Allow GitHub Actions to create and approve pull requests".
   4. Leave ruleset 19630699 unchanged.

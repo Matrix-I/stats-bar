@@ -182,9 +182,13 @@ appcast_dmg() {   # <version> <SUPublicEDKey> <requirement> <out.dmg>
 OTHER_PUB="$(head -c 32 /dev/zero | tr '\0' '\1' | base64 | tr -d '\n')"
 ID_OK='identifier "local.statsbar"'
 ID_NEW='identifier "local.statsbar.recreated"'
-appcast_dmg 99.0.0 "$OTHER_PUB" "$ID_OK" "$WORK/StatsBar-v99.0.0-other.dmg"
+# The refusal fixtures sit in their own directories under the real name: update_appcast.sh now requires the
+# file name to be StatsBar-v<bundle version>.dmg, so a suffixed name would be refused for that reason
+# instead of the one each case means to pin.
+mkdir -p "$WORK/other" "$WORK/newid"
+appcast_dmg 99.0.0 "$OTHER_PUB" "$ID_OK" "$WORK/other/StatsBar-v99.0.0.dmg"
 appcast_dmg 99.0.0 "$WANT_PUB" "$ID_OK" "$WORK/StatsBar-v99.0.0.dmg"
-appcast_dmg 99.0.0 "$WANT_PUB" "$ID_NEW" "$WORK/StatsBar-v99.0.0-newid.dmg"
+appcast_dmg 99.0.0 "$WANT_PUB" "$ID_NEW" "$WORK/newid/StatsBar-v99.0.0.dmg"
 appcast_dmg 98.0.0 "$WANT_PUB" "$ID_OK" "$WORK/prev-98.dmg"
 cp "$ROOT/appcast.xml" "$WORK/appcast.before"
 # The published list names the release under test first, as it does when appcast.yml runs after publish:
@@ -194,7 +198,7 @@ appcast_env() {
         APPCAST_ASSET_BASE_URL="${ASSET_BASE:-$NO_NET}" SPARKLE_ED_KEY_FILE="$WORK/seed.key" "$@"
 }
 expect_fail "appcast: mismatched key file refused" "!= SUPublicEDKey in the packaged app" \
-    appcast_env "$ROOT/update_appcast.sh" "$WORK/StatsBar-v99.0.0-other.dmg"
+    appcast_env "$ROOT/update_appcast.sh" "$WORK/other/StatsBar-v99.0.0.dmg"
 expect_fail "appcast: matching key file passes the key check" "did not resolve" \
     appcast_env "$ROOT/update_appcast.sh" "$WORK/StatsBar-v99.0.0.dmg"
 # The asset check asks the overridden host, never github.com: a test that could reach the network would
@@ -205,13 +209,26 @@ then ok "appcast: the asset check never leaves loopback"
 else bad "appcast: asset check did not use $NO_NET: $(grep -F 'Checking' "$WORK/appcast.out")"; fi
 # A DMG signed by a re-created identity (new requirement) must be refused BEFORE sign_update runs — the
 # key file matches, so the only thing that can stop the 🔏 line is the identity check.
-if appcast_env "$ROOT/update_appcast.sh" "$WORK/StatsBar-v99.0.0-newid.dmg" >"$WORK/appcast.out" 2>"$WORK/err"; then
+if appcast_env "$ROOT/update_appcast.sh" "$WORK/newid/StatsBar-v99.0.0.dmg" >"$WORK/appcast.out" 2>"$WORK/err"; then
     bad "appcast: a changed signing identity was accepted"
 elif ! grep -qF "designated requirement changed" "$WORK/err"; then
     bad "appcast: changed identity refused for the wrong reason: $(cat "$WORK/err")"
 elif grep -qF "🔏" "$WORK/appcast.out"; then
     bad "appcast: changed identity refused only after the DMG was signed"
 else ok "appcast: changed signing identity refused before signing"; fi
+# The DMG's file name must agree with its bundle version. appcast.yml downloads the DMG of the PUBLISHED
+# tag, and the identity check excludes v$VERSION: if the tag and the bundle disagree (release v99.0.1
+# carrying a 99.0.0 bundle) the "previous release" it picks can be the one being published, so the DMG is
+# compared with itself. Here the fixture is a valid 99.0.0 bundle under a 99.0.1 name; the key matches,
+# so only the name check can stop it, and it must do so before anything is signed.
+cp "$WORK/StatsBar-v99.0.0.dmg" "$WORK/StatsBar-v99.0.1.dmg"
+if appcast_env "$ROOT/update_appcast.sh" "$WORK/StatsBar-v99.0.1.dmg" >"$WORK/appcast.out" 2>"$WORK/err"; then
+    bad "appcast: a DMG named for another version was accepted"
+elif ! grep -qF "StatsBar-v99.0.1.dmg does not match its bundle version 99.0.0" "$WORK/err"; then
+    bad "appcast: mis-named DMG refused for the wrong reason: $(cat "$WORK/err")"
+elif grep -qF "🔏" "$WORK/appcast.out"; then
+    bad "appcast: mis-named DMG refused only after it was signed"
+else ok "appcast: DMG name that disagrees with its bundle version refused before signing"; fi
 # The whole path to a written item, offline. A throwaway root holds a copy of the script and of
 # appcast.xml (the script writes the appcast beside itself), so the real feed is never the one spliced.
 # curl -I on a file:// URL reports the file's Content-Length, so pointing APPCAST_ASSET_BASE_URL at a
@@ -280,6 +297,15 @@ signed_app "$WORK/spoof-old.app" 98.0.0 "$WANT_PUB" "$REQ_A"
 signed_app "$WORK/spoof-new.app" 99.0.0 "$WANT_PUB" "$REQ_A"
 expect_fail "identity: copied requirement text without the certificate is refused" "does not satisfy" \
     "$CONT" "$WORK/spoof-new.app" "$WORK/spoof-old.app"
+
+# An unreadable PREVIOUS requirement. The previous release is the one input this script never verifies, so
+# it can be unsigned (an asset uploaded by hand). `codesign -d -r-` then fails, and as a bare assignment
+# that used to kill the script under set -e with empty stderr, before judge could say anything. The new
+# build is a signed fixture, so only the previous side can be the cause.
+printf '#!/bin/sh\n' > "$WORK/unsigned-bin"
+expect_fail "identity: unsigned previous code is refused with a message naming it" \
+    "could not read the previous code's designated requirement ($WORK/unsigned-bin)" \
+    "$CONT" "$WORK/sealed.app" "$WORK/unsigned-bin"
 
 # ── check_previous_identity.sh (gh stubbed) ───────────────────────────────────────────────────────────
 PREV="$HERE/check_previous_identity.sh"

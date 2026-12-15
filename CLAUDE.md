@@ -129,7 +129,10 @@ on any machine: `SIGN_CERT_P12_BASE64` (the `.p12`, exported with its private ke
 `StatsBar Local`, then base64-encoded), `SIGN_CERT_PASSWORD` (that `.p12`'s password), and `SPARKLE_ED_KEY`
 (the contents of the file written by `.sparkle-tools/generate_keys -x <file>`). The environment needs a
 required reviewer and deployment refs limited to tags `v*` and branch `main`; without those, any branch's
-workflow on this public repository can read the secrets, so check both before trusting it. The repository
+workflow on this public repository can read the secrets, so check both before trusting it. Add a tag
+ruleset restricting who may create `v*` tags as well: GitHub runs the `release.yml` found at the tag, so a
+`v*` tag on an unmerged commit can carry a copy with the workflow's own guards deleted, and the reviewer is
+then the only thing in the way. The repository
 setting "Allow GitHub Actions to create and approve pull requests" is on because the Appcast workflow
 opens its PR with the workflow token; the same switch also lets any workflow approve PRs, which is the
 price of that. `gh workflow run release.yml --ref main` is the dry run: it builds, signs and checks the

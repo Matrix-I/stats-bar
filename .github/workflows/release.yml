@@ -9,8 +9,11 @@
 # signing with the stable identity"). The keys now live as secrets on the `release` environment. This
 # workflow relies on that environment having a required reviewer and deployment refs limited to v* tags
 # and main (CLAUDE.md, "Secrets and environment") — settings that live outside the repository, so nothing
-# here can prove they are in place. It therefore also guards itself: a push must be a v* tag on main, and
-# a dispatch must come from main, both checked before any secret is read.
+# here can prove they are in place. The steps below (a push must be a v* tag on main, a dispatch must come
+# from main, both checked before any secret is read) catch MISTAKES; they are not a security control.
+# GitHub runs the release.yml found at the triggering ref, so anyone with write access can push a tag on
+# an unmerged commit, or dispatch from a branch, carrying a copy of this file with those steps deleted.
+# The control is the `release` environment's required reviewer, plus a tag ruleset restricting v* tags.
 #
 # workflow_dispatch is a dry run from main: build, sign and check the identity, with no release and no
 # uploaded artifact. It exists to prove the secrets before a tag is pushed.
