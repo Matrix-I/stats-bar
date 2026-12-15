@@ -1,0 +1,148 @@
+# Release — pushing a vX.Y.Z tag builds StatsBar on a runner, signs it with the StatsBar Local identity,
+# proves the signature is the one the last release used, and creates a DRAFT GitHub release with the DMG.
+# Publishing the draft is a human step; publishing also triggers appcast.yml, which opens the PR that puts
+# the release in front of users once merged. Modeled on litty-terminal's release.yml.
+#
+# Why signing moved here: the identity and the Sparkle key used to live only in one machine's keychain,
+# so a release could only be cut from that machine, and any other machine silently produced ad-hoc or
+# freshly-certified builds that reset every user's Location and Bluetooth grants (CLAUDE.md, "Keep
+# signing with the stable identity"). The keys now live as secrets on the `release` environment. This
+# workflow relies on that environment having a required reviewer and deployment refs limited to v* tags
+# and main (CLAUDE.md, "Secrets and environment") — settings that live outside the repository, so nothing
+# here can prove they are in place. The steps below (a push must be a v* tag on main, a dispatch must come
+# from main, both checked before any secret is read) catch MISTAKES; they are not a security control.
+# GitHub runs the release.yml found at the triggering ref, so anyone with write access can push a tag on
+# an unmerged commit, or dispatch from a branch, carrying a copy of this file with those steps deleted.
+# The control is the `release` environment's required reviewer, plus a tag ruleset restricting v* tags.
+#
+# workflow_dispatch is a dry run from main: build, sign and check the identity, with no release and no
+# uploaded artifact. It exists to prove the secrets before a tag is pushed.
+
+name: Release
+
+on:
+  push:
+    tags: ['v[0-9]+.[0-9]+.[0-9]+']
+  workflow_dispatch:
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+# Read-only by default; only the job that creates the release may write, and it holds no signing secret.
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build and sign the DMG
+    runs-on: macos-latest
+    timeout-minutes: 30
+    environment: release
+    outputs:
+      dmg: ${{ steps.dmg.outputs.name }}
+    # No third-party actions in this job: it holds the signing identity.
+    steps:
+      # workflow_dispatch accepts any ref, and the ref guards below run only for a tag push. Without this,
+      # a dispatch from any branch would import the StatsBar Local identity and sign that branch's code.
+      # First step, so it runs before checkout and before any step that reads a secret. The ref comes from
+      # the runner's environment, not from a ${{ }} expansion inside the script.
+      - name: Dispatch only from main
+        if: github.event_name == 'workflow_dispatch'
+        run: |
+          if [ "$GITHUB_REF" != "refs/heads/main" ]; then
+            echo "::error::workflow_dispatch is only for main (got $GITHUB_REF) — dispatch the dry run with --ref main"; exit 1
+          fi
+
+      # Full history: the next step asks whether the tagged commit is reachable from main.
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      # The old manual flow pushed main before creating the release, so a release always came from main.
+      # A tag can be pushed from any local branch; refusing one that main does not contain keeps a
+      # release from shipping code that never went through a merged PR.
+      - name: Tagged commit is on main
+        if: github.event_name == 'push'
+        run: |
+          git fetch --no-tags origin main
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" FETCH_HEAD; then
+            echo "::error::$GITHUB_REF_NAME ($GITHUB_SHA) is not on main — merge first, then tag a commit on main"; exit 1
+          fi
+
+      - name: Tag matches build_app.sh
+        if: github.event_name == 'push'
+        run: scripts/release/check_release_tag.sh "$GITHUB_REF_NAME"
+
+      # Same key as ci.yml, so a cache CI already filled is reused.
+      - name: Cache Sparkle
+        uses: actions/cache@v6
+        with:
+          path: |
+            Frameworks
+            .sparkle-tools
+          key: sparkle-${{ hashFiles('fetch_sparkle.sh') }}
+
+      - name: Import the signing identity
+        env:
+          P12_BASE64: ${{ secrets.SIGN_CERT_P12_BASE64 }}
+          P12_PASSWORD: ${{ secrets.SIGN_CERT_PASSWORD }}
+        run: scripts/release/import_signing_identity.sh "$RUNNER_TEMP/signing.keychain-db"
+
+      # Runs the unit tests (refusing a zero-test run), builds, signs, verifies the seal, refuses an ad-hoc
+      # bundle, and names the DMG from the bundle's own version.
+      - name: Build the DMG
+        run: ./build_dmg.sh
+
+      - id: dmg
+        name: Locate the DMG
+        run: |
+          set -- StatsBar-v*.dmg
+          if [ "$#" -ne 1 ] || [ ! -f "$1" ]; then echo "::error::expected exactly one DMG, found: $*"; exit 1; fi
+          echo "name=$1" >> "$GITHUB_OUTPUT"
+
+      - name: Same identity as the last release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: scripts/release/check_previous_identity.sh StatsBar.app
+
+      - name: Remove the signing keychain
+        if: always()
+        run: security delete-keychain "$RUNNER_TEMP/signing.keychain-db" 2>/dev/null || true
+
+      # Public on a public repository and needed only by the next job, which runs only for a tag push; the
+      # dispatch dry run has no use for it and so publishes nothing.
+      - uses: actions/upload-artifact@v7
+        if: github.event_name == 'push'
+        with:
+          name: dmg
+          path: ${{ steps.dmg.outputs.name }}
+          if-no-files-found: error
+          retention-days: 7
+
+  release:
+    name: Draft the GitHub release
+    needs: build
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: dmg
+          path: dist/
+
+      # --generate-notes seeds the body from merged PRs. Edit it before publishing: that body is both the
+      # release page the appcast's Changelog button opens and the <description> appcast.yml copies.
+      - name: Create the draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DMG: ${{ needs.build.outputs.dmg }}
+        run: |
+          if [ "$DMG" != "StatsBar-$GITHUB_REF_NAME.dmg" ]; then
+            echo "::error::built $DMG but the tag is $GITHUB_REF_NAME"; exit 1
+          fi
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft --verify-tag \
+            --title "$GITHUB_REF_NAME" --generate-notes "dist/$DMG"

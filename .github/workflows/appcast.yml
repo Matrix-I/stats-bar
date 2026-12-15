@@ -1,0 +1,84 @@
+# Appcast — publishing a release signs its DMG with the Sparkle EdDSA key and opens a PR that adds it to
+# appcast.xml. Merging that PR is what puts the release in front of users (SUFeedURL serves the file raw
+# from main), so nothing reaches them without a person approving the environment AND merging the PR.
+#
+# It runs on `published`, not on the draft, because update_appcast.sh checks the enclosure URL against the
+# live asset and a draft's asset URL does not resolve. It runs for EVERY published release, including one
+# created by hand outside release.yml, so the identity check against the previous release is repeated
+# before anything is signed — inside update_appcast.sh, which every appcast item goes through, rather than
+# as a step here. The notes are the published release body, the same page the item's Changelog button
+# opens, so the two cannot disagree.
+#
+# One appcast PR at a time: the job refuses while an earlier release/appcast-* PR is open, because both
+# would splice at the same line of main's appcast.xml and the second merge would need a hand-edited fix
+# (scripts/release/check_no_open_appcast_pr.sh explains why that is worse than waiting).
+
+name: Appcast
+
+on:
+  release:
+    types: [published]
+
+concurrency:
+  group: appcast
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  appcast:
+    name: Sign and open the appcast PR
+    if: ${{ !github.event.release.prerelease }}
+    runs-on: macos-latest
+    timeout-minutes: 15
+    environment: release
+    permissions:
+      contents: write
+      pull-requests: write
+    env:
+      TAG: ${{ github.event.release.tag_name }}
+      GH_TOKEN: ${{ github.token }}
+    # No third-party actions in this job: it holds the Sparkle private key.
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: main
+
+      # First, before the DMG is fetched or the Sparkle key is written: a refusal here costs nothing.
+      - name: No appcast PR already open
+        run: scripts/release/check_no_open_appcast_pr.sh
+
+      - name: Cache Sparkle
+        uses: actions/cache@v6
+        with:
+          path: |
+            Frameworks
+            .sparkle-tools
+          key: sparkle-${{ hashFiles('fetch_sparkle.sh') }}
+
+      - name: Fetch Sparkle tools
+        run: ./fetch_sparkle.sh
+
+      - name: Download the published DMG and its notes
+        run: |
+          mkdir -p "$RUNNER_TEMP/rel"
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" -p "StatsBar-$TAG.dmg" -D "$RUNNER_TEMP/rel"
+          scripts/release/release_notes.sh "$TAG" "$RUNNER_TEMP/rel/notes.md"
+
+      # update_appcast.sh compares the app's signing identity with the previous release (and checks its
+      # seal) before it signs anything; GH_TOKEN from the job env is what lets it download that release.
+      - name: Sign and splice the appcast item
+        env:
+          SPARKLE_ED_KEY: ${{ secrets.SPARKLE_ED_KEY }}
+        run: |
+          if [ -z "$SPARKLE_ED_KEY" ]; then echo "::error::SPARKLE_ED_KEY is not set on the release environment"; exit 1; fi
+          umask 077
+          key="$RUNNER_TEMP/sparkle.key"
+          trap 'rm -f "$key"' EXIT
+          printf '%s\n' "$SPARKLE_ED_KEY" > "$key"
+          OPENSSL="$(brew --prefix openssl)/bin/openssl" SPARKLE_ED_KEY_FILE="$key" \
+            ./update_appcast.sh "$RUNNER_TEMP/rel/StatsBar-$TAG.dmg" "$RUNNER_TEMP/rel/notes.md"
+
+      - name: Open the pull request
+        run: scripts/release/open_appcast_pr.sh "$TAG"
