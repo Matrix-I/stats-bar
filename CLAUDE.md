@@ -103,24 +103,43 @@ tested.
 
 `appcast.xml` is the one artifact that reaches every installed copy with nothing in front of it — CI never
 reads it, no tag covers the commit that adds an item, and `SUFeedURL` serves it raw from `main`. So the
-checks live in the scripts rather than in whoever is running them, and the order below is the order they
-expect:
+checks live in the scripts rather than in whoever is running them — now in `scripts/release/` and in the
+two workflows that call them — and the order below is the order they expect. Every change to `main` goes
+through a merged PR, the version bumps included:
 
-1. Set both version keys in `build_app.sh` to the release number and commit that on its own. Only the
-   short version ever carries the `-SNAPSHOT` suffix, so that is the only one losing anything.
-2. `./build_dmg.sh` — gates on a non-zero passing test count, verifies the signature, and writes
-   `StatsBar-v<version>.dmg`. There is no `mv` step any more; the name comes from the bundle.
-3. Push `main` **before** creating the release: `gh release create` puts the tag on `origin/main`'s head.
-4. `gh auth switch --user Matrix-I` (only that account can write), then `gh release create v<version>
-   StatsBar-v<version>.dmg --title "v<version>" --notes-file <notes>.md`, then switch back. The notes body
-   is not optional any more: the appcast item now carries a Changelog link to exactly that page, so a
-   release published without one gives every user a button that opens an empty release.
-5. `./update_appcast.sh StatsBar-v<version>.dmg <notes>.md` — takes no version argument; it mounts the DMG
-   and reads it. It refuses a SNAPSHOT, a duplicate version, a keychain key the bundle won't accept, a
-   `]]>` in the notes, and an enclosure URL whose size doesn't match the signed file. The splice is written
-   beside `appcast.xml` and only moved into place once `xmllint` passes, so a rejected release leaves the
-   live feed untouched rather than half-written.
-6. Commit `appcast.xml`, push, then reopen the next `-SNAPSHOT` in a following commit.
+1. Open a PR that sets both version keys in `build_app.sh` to the release number, and nothing else, then
+   merge it. Only the short version ever carries the `-SNAPSHOT` suffix, so that is the only one losing
+   anything.
+2. Tag the merged commit on `main`: `git tag v<version> <sha> && git push origin v<version>`. The
+   **Release** workflow (`.github/workflows/release.yml`) runs once you approve the `release`
+   environment. It refuses a tag that `main` does not contain or that `build_app.sh` disagrees with
+   (`check_release_tag.sh`). It then imports the signing identity, runs `build_dmg.sh`, compares the
+   designated requirement with the last published release, and creates a **draft** release with the DMG.
+3. Edit the draft's body, then Publish. The body is both the page the appcast's Changelog button opens and
+   the item's `<description>`, so it must not be empty and must not contain `]]>`.
+4. The **Appcast** workflow (`.github/workflows/appcast.yml`) runs on publish, once you approve the
+   environment. It repeats the identity check, signs with the Sparkle key (checked against
+   `SUPublicEDKey`), and opens PR `release/appcast-v<version>`. Merging that PR is what reaches users;
+   until then the feed is untouched. One appcast PR at a time: merge or close the open one before
+   publishing the next release, or the workflow refuses (two would splice the same line and conflict).
+5. Open a PR that reopens the next `-SNAPSHOT`, and merge it.
+
+**Secrets and environment.** The signing material lives as three secrets on the `release` environment, not
+on any machine: `SIGN_CERT_P12_BASE64` (the `.p12`, exported with its private key from the machine holding
+`StatsBar Local`, then base64-encoded), `SIGN_CERT_PASSWORD` (that `.p12`'s password), and `SPARKLE_ED_KEY`
+(the contents of the file written by `.sparkle-tools/generate_keys -x <file>`). The environment needs a
+required reviewer and deployment refs limited to tags `v*` and branch `main`; without those, any branch's
+workflow on this public repository can read the secrets, so check both before trusting it. The repository
+setting "Allow GitHub Actions to create and approve pull requests" is on because the Appcast workflow
+opens its PR with the workflow token; the same switch also lets any workflow approve PRs, which is the
+price of that. `gh workflow run release.yml --ref main` is the dry run: it builds, signs and checks the
+identity without creating a release, and so proves the two code-signing secrets
+(`SIGN_CERT_P12_BASE64`, `SIGN_CERT_PASSWORD`). It does not read `SPARKLE_ED_KEY` — that secret is first
+used by `appcast.yml` after a release is published — so confirm its format (`sparkle_public_key.sh`
+accepts only the single base64 line, not PEM) before the first real cut. To rerun after a failure, first
+delete what the failed run left: the draft release, or the `release/appcast-v<version>` branch. The local
+`./build_dmg.sh` still works for building and testing a DMG, but releases go through the workflows, so the
+appcast is never spliced by hand.
 
 **Keep signing with the stable identity.** Read off the shipped DMGs: v2.9.0, v2.9.1, v2.10.0 and v2.11.0
 are `Signature=adhoc`; **v2.11.1 and v2.12.0 are `Authority=StatsBar Local`**. So the switch happened at
@@ -129,7 +148,9 @@ would reset Location and Bluetooth grants for everyone on either of those two re
 get is decided by whatever `security find-identity -p codesigning` matches for
 `${STATSBAR_SIGN_IDENTITY:-StatsBar Local}` at build time — nothing in the repo pins it, which is why it
 moved unnoticed, helped along by `build_dmg.sh` asserting "ad-hoc signed" unconditionally. It now reports
-what it actually used.
+what it actually used. Both workflows now enforce this: `check_signing_continuity.sh` refuses any build
+whose designated requirement differs from the last published release, which also catches a re-created
+certificate with the same name.
 
 **The version number is a judgement call, not a formula.** `-SNAPSHOT` names the next *planned* release, not
 a commitment: `ee29c9a` dropped `2.12.0-SNAPSHOT` straight to `2.11.1` when the content turned out to be

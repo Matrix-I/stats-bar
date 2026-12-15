@@ -88,3 +88,10 @@ jobs:
           codesign --verify --deep --strict StatsBar.app
           # The version the bundle actually carries — worth having in the log when a release goes out.
           /usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' StatsBar.app/Contents/Info.plist
+
+      # The release scripts decide whether a tag may ship; their tests need the Sparkle tools this job
+      # already restored, and OpenSSL 3 for Ed25519 (the system /usr/bin/openssl is LibreSSL 3.3.6,
+      # which cannot derive an Ed25519 public key). The script fails on zero cases run, as the tests job
+      # above refuses a zero-test swift run.
+      - name: Release script tests
+        run: OPENSSL="$(brew --prefix openssl)/bin/openssl" bash scripts/release/test.sh

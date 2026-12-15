@@ -4,10 +4,20 @@
 #   ./update_appcast.sh <dmg-path> [release-notes.md|.html]
 #   e.g. ./update_appcast.sh StatsBar-v2.12.1.dmg RELEASE_NOTES_v2.12.1.md
 #
-# It EdDSA-signs the DMG with the private key in this machine's keychain (see .sparkle-tools/sign_update
-# and the key pair from generate_keys), then prepends an <item> to appcast.xml pointing at the DMG's
-# GitHub release asset URL. Commit + push appcast.xml afterwards — SUFeedURL serves it raw from GitHub,
-# so the new version goes live to every installed copy the moment main updates.
+# Releases normally go through the Appcast workflow (.github/workflows/appcast.yml), which runs this on a
+# runner with SPARKLE_ED_KEY_FILE pointing at the key from the release environment and then opens the PR.
+# Run by hand it signs with the private key in this machine's keychain instead (see
+# .sparkle-tools/sign_update and the key pair from generate_keys). Either way it prepends an <item> to
+# appcast.xml pointing at the DMG's GitHub release asset URL, and appcast.xml then lands on main through a
+# PR — SUFeedURL serves it raw from GitHub, so the new version goes live to every installed copy the moment
+# main updates.
+#
+# Before signing it compares the packaged app's designated requirement with the newest published release
+# (scripts/release/check_previous_identity.sh), so it needs `gh` authenticated with read access to $REPO.
+# That check lives here, not only in the workflows, because this script is the one path every appcast item
+# takes: a hand run on a DMG signed by a re-created "StatsBar Local" would otherwise ship a new designated
+# requirement and reset every user's Location and Bluetooth grants (CLAUDE.md, "Keep signing with the
+# stable identity").
 #
 # Run this AFTER the GitHub release + asset upload exist: the enclosure URL is checked against the live
 # asset before anything is written, so running it early fails loudly instead of publishing a 404.
@@ -76,8 +86,8 @@ VERSION="$(plist CFBundleShortVersionString)"
 BUNDLE_VERSION="$(plist CFBundleVersion)"
 MIN_OS="$(plist LSMinimumSystemVersion)"
 PUB_SHIPPED="$(plist SUPublicEDKey)"
-cleanup
-trap - EXIT
+# The image stays mounted through the checks below: the identity check after them needs the bundle itself,
+# not just its Info.plist. The EXIT trap detaches it on every refusal in between.
 
 [ -n "$VERSION" ] || fail "the packaged bundle declares no CFBundleShortVersionString"
 
@@ -128,24 +138,41 @@ if [ -n "$NEWEST" ] && [ "$(version_key "$VERSION")" -le "$(version_key "$NEWEST
     fail "$VERSION is not newer than $NEWEST, the newest version already in $APPCAST — Sparkle offers the highest version in the feed, so this item would reach nobody"
 fi
 
+# ── 1b. Same signing identity as the release users already run ────────────────────────────────────────
+# Run on the bundle inside the DMG, for the same reason the version is read from there: it is what users
+# install. Also checks the bundle's seal (check_signing_continuity.sh), so a DMG whose app was modified
+# after signing is refused here rather than Sparkle-signed. After the cheap checks above, which need no
+# network, and before signing, so a refusal spends no keychain prompt and leaves nothing signed. The
+# release being published is excluded from the comparison: when this runs after publishing (the Appcast
+# workflow does), it is the newest published release, and comparing it with itself would always pass.
+# REPO is passed rather than inherited so a hand run checks the same repository the enclosure URL names.
+GITHUB_REPOSITORY="$REPO" scripts/release/check_previous_identity.sh "$MOUNT/StatsBar.app" "v$VERSION" \
+    || fail "the packaged app failed the signing-identity check above — nothing was signed"
+cleanup
+trap - EXIT
+
 # ── 2. Sign, with the strongest key check the signing source allows ───────────────────────────────────
 # sign_update prints e.g.  sparkle:edSignature="BASE64==" length="1246073"
 # By default the private key is read from this machine's keychain — the FIRST run shows a one-time
 # macOS prompt ("sign_update wants to use a key…"); click "Always Allow" and later runs are silent.
 # For non-interactive/CI use, export the key once (`.sparkle-tools/generate_keys -x KEYFILE`, keep it
-# out of the repo) and point SPARKLE_ED_KEY_FILE at it to skip the keychain entirely.
+# out of the repo) and point SPARKLE_ED_KEY_FILE at it to skip the keychain entirely; the key is still
+# checked against SUPublicEDKey (needs OpenSSL 3: set OPENSSL).
 #
-# The key check has to live INSIDE this branch, not above it. sign_update --verify derives the public key
-# from whatever private key it signed with, so it can only prove the signature matches the file — never
-# that the shipped app can check it. The app checks against the SUPublicEDKey baked into its Info.plist,
-# so that is what the signing key has to match, and `generate_keys -p` can only answer for the keychain.
-# Running that comparison unconditionally would have broken the exported-key path this same comment
-# advertises — on a machine with no keychain key it dies on a gate that is not the operator's problem —
-# and on a machine with both it would have validated a key that did not sign anything.
+# The key check lives INSIDE each branch, because each branch can only answer for its own key. sign_update
+# --verify derives the public key from whatever private key it signed with, so it proves the signature
+# matches the file — never that the shipped app can check it. The app checks against the SUPublicEDKey
+# baked into its Info.plist, so that is what the signing key has to match. The keychain branch asks
+# `generate_keys -p`; the key-file branch derives the public half with scripts/release/sparkle_public_key.sh
+# (the release workflow signs this way, from a secret, on a runner with no keychain key). Running either
+# comparison unconditionally would gate one source on the other: a machine with no keychain key would die
+# on a check that is not its problem, and one with both would validate a key that did not sign anything.
 [ -n "$PUB_SHIPPED" ] || fail "the packaged bundle declares no SUPublicEDKey"
 if [ -n "${SPARKLE_ED_KEY_FILE:-}" ] && [ -f "$SPARKLE_ED_KEY_FILE" ]; then
-    echo "🔑 signing from SPARKLE_ED_KEY_FILE — the SUPublicEDKey cross-check is not possible from an"
-    echo "   exported key file, so this path trades the strongest gate for non-interactive signing."
+    PUB_FILE="$(scripts/release/sparkle_public_key.sh "$SPARKLE_ED_KEY_FILE")" \
+        || fail "could not derive a public key from SPARKLE_ED_KEY_FILE ($SPARKLE_ED_KEY_FILE)"
+    [ "$PUB_FILE" = "$PUB_SHIPPED" ] \
+        || fail "SPARKLE_ED_KEY_FILE's public key ($PUB_FILE) != SUPublicEDKey in the packaged app ($PUB_SHIPPED)"
     SIG_ATTRS="$(.sparkle-tools/sign_update --ed-key-file "$SPARKLE_ED_KEY_FILE" "$DMG")"
     VERIFY_KEY_ARGS=(--ed-key-file "$SPARKLE_ED_KEY_FILE")
 else
@@ -183,21 +210,31 @@ LOCAL_SIZE="$(wc -c < "$DMG" | tr -d '[:space:]')"
 # "Content-Length:" then matches nothing at all. GitHub currently answers over HTTP/2, whose header names
 # are lower case by protocol, so the naive version passed every test here and would have failed the first
 # time a redirect or proxy answered in HTTP/1.1 — refusing a release whose asset was perfectly fine.
+#
+# Two URLs, deliberately. URL is what the item tells every installed copy to download, and it is always
+# GitHub's: nothing in the run's environment may change the address the feed hands out. CHECK_URL is only
+# where this script looks for the asset's size, and APPCAST_ASSET_BASE_URL may move it — for
+# scripts/release/test.sh, which points it at a loopback port nothing listens on (or a local file tree),
+# so that no test depends on, or touches, a live GitHub release. A stray override can therefore at worst
+# make this check fail or compare against the wrong copy; it can never put a foreign URL in the feed.
 URL="https://github.com/$REPO/releases/download/v$VERSION/$(basename "$DMG")"
-echo "🌐 Checking the published asset at $URL ..."
+CHECK_URL="${APPCAST_ASSET_BASE_URL:-https://github.com}/$REPO/releases/download/v$VERSION/$(basename "$DMG")"
+echo "🌐 Checking the published asset at $CHECK_URL ..."
 # Capturing the bytes and judging the status are separate statements on purpose. As one command
 # substitution around a pipeline, pipefail turns curl's non-zero exit into the assignment's exit and set -e
 # kills the script THERE — so the message below could never print, and the script's own documented primary
 # failure (running this before the asset is uploaded) came out as a bare non-zero exit with no explanation.
-HEADERS="$(curl -sfIL "$URL" 2>/dev/null)" \
-    || fail "$URL did not resolve — create the release and upload the asset, then re-run"
+# --max-time because an unanswered request would otherwise hang the release job (and the tests that reach
+# this line) until the runner's own timeout.
+HEADERS="$(curl -sfIL --max-time 30 "$CHECK_URL" 2>/dev/null)" \
+    || fail "$CHECK_URL did not resolve — create the release and upload the asset, then re-run"
 # n is reset at each new status line so a redirect's length is never mistaken for the final response's, and
 # the value is taken after the colon rather than as whitespace-field 2, so a space-less header still parses.
 REMOTE_SIZE="$(printf '%s\n' "$HEADERS" | tr 'A-Z' 'a-z' | awk '
     /^http\// { n = "" }
     /^content-length:/ { sub(/^content-length:[[:space:]]*/, ""); gsub(/[[:space:]\r]/, ""); n = $0 }
     END { print n }')"
-[ -n "$REMOTE_SIZE" ] || fail "$URL resolved but reported no content-length — cannot compare it to the DMG"
+[ -n "$REMOTE_SIZE" ] || fail "$CHECK_URL resolved but reported no content-length — cannot compare it to the DMG"
 [ "$REMOTE_SIZE" = "$LOCAL_SIZE" ] \
     || fail "the asset there is $REMOTE_SIZE bytes but the signed DMG is $LOCAL_SIZE — a different file"
 
@@ -280,4 +317,4 @@ trap - EXIT
 
 echo "✅ $APPCAST updated for v$VERSION"
 echo "   sparkle:version $BUNDLE_VERSION · minimumSystemVersion $MIN_OS · $LOCAL_SIZE bytes · notes link included"
-echo "   Next: commit $APPCAST and push main so the feed goes live."
+echo "   Next: land $APPCAST on main through a PR; merging it is what makes the feed go live."
