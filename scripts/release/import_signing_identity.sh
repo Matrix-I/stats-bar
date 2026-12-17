@@ -36,7 +36,9 @@ KC_PASSWORD="$(openssl rand -hex 24)"
 security create-keychain -p "$KC_PASSWORD" "$KC"
 security set-keychain-settings -lut 21600 "$KC"
 security unlock-keychain -p "$KC_PASSWORD" "$KC"
-security import "$P12" -k "$KC" -P "$P12_PASSWORD" -T /usr/bin/codesign >/dev/null \
+# -f pkcs12 is required: mktemp gives the file no extension, so `security` cannot infer the format and
+# fails with "Unknown format in import", which would read as a wrong password.
+security import "$P12" -f pkcs12 -k "$KC" -P "$P12_PASSWORD" -T /usr/bin/codesign >/dev/null \
     || fail "security import rejected the .p12 (wrong password, or not a PKCS#12 file)"
 security set-key-partition-list -S apple-tool:,apple: -s -k "$KC_PASSWORD" "$KC" >/dev/null
 # Prepend, keeping the existing list: build tools may still need the runner's own keychains. Paths on a
