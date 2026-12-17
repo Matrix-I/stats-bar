@@ -334,6 +334,22 @@ expect_fail "import: secret decoding to nothing is refused" "decoded to nothing"
 [ ! -e "$WORK/never.keychain-db" ] && ok "import: no keychain created by refused runs" \
     || bad "import: a refused run created $WORK/never.keychain-db"
 
+# The script decodes the secret into an extensionless mktemp file, and `security import` cannot infer the
+# format from such a name: without `-f pkcs12` a perfectly good .p12 fails with "Unknown format in
+# import", which the script then misreports as a wrong password (this broke the first real release run).
+# A WRONG password on a valid .p12 pins both halves: the format was detected, and the password is what
+# got judged. The script's create-keychain adds the keychain to the user's search list, so it is deleted
+# again here; a leftover entry would hide nothing today but would rot into a dangling search-list path.
+"$OPENSSL" req -x509 -newkey rsa:2048 -nodes -subj "/CN=StatsBar Test" -days 1 \
+    -keyout "$WORK/id.key" -out "$WORK/id.crt" 2>/dev/null
+"$OPENSSL" pkcs12 -export -inkey "$WORK/id.key" -in "$WORK/id.crt" -passout pass:right-password \
+    -out "$WORK/id.p12" 2>/dev/null
+expect_fail "import: valid .p12 is format-detected (wrong password is judged as such)" \
+    "passphrase you entered is not correct" \
+    env CI=true P12_BASE64="$(base64 < "$WORK/id.p12" | tr -d '\n')" P12_PASSWORD=wrong-password \
+    "$IMPORT" "$WORK/format.keychain-db"
+security delete-keychain "$WORK/format.keychain-db" >/dev/null 2>&1 || true
+
 # ── release_notes.sh (gh stubbed) ─────────────────────────────────────────────────────────────────────
 # gh --jq prints "\n" for an empty or null body, so a size test (-s) can never fire; the script must judge
 # content, and these cases pin that.
