@@ -7,6 +7,30 @@
     <language>en</language>
     <!-- APPCAST_ITEMS: update_appcast.sh prepends each release's <item> immediately below this line. -->
     <item>
+      <title>Version 2.15.0</title>
+      <pubDate>Thu, 17 Dec 2026 08:03:17 +0000</pubDate>
+      <sparkle:version>2.15.0</sparkle:version>
+      <sparkle:shortVersionString>2.15.0</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>13.0</sparkle:minimumSystemVersion>
+      <sparkle:fullReleaseNotesLink>https://github.com/Matrix-I/stats-bar/releases/tag/v2.15.0</sparkle:fullReleaseNotesLink>
+      <description><![CDATA[# StatsBar v2.15.0 — GPU temperature, three-tier chips, a tidier menu bar
+
+- **New: GPU temperature.** The GPU panel now shows the GPU die temperature on Apple Silicon.
+
+- **New: chips with three core tiers.** On chips that have Super, Performance and Efficiency cores, the CPU panel shows the S/P/E split, colours each core by its tier, adds a load row for the Super cores, and reads per-core frequencies on M6.
+
+- **Fixed: menu-bar icons scattering.** Every StatsBar metric now lives in a single menu-bar item, in a fixed order to the left of the main icon. Showing or hiding a metric, or relaunching, no longer moves them around, and other apps' icons can no longer end up between them.
+
+- **Fixed: unreadable panel text in Light mode.** Titles, legends and values were drawn in white even on the light background. They now follow the system appearance.
+
+- **Fixed: fan control on some Macs.** Fan control works on Macs whose fan-mode key uses the lowercase `F<n>md` spelling.
+
+- **Fixed: battery shown on Macs without one.** The battery item no longer appears on desktop Macs.
+
+_Not notarized — right-click → Open on first launch (on macOS 15+ the confirmation moved to System Settings ▸ Privacy & Security ▸ "Open Anyway"), or `xattr -dr com.apple.quarantine /Applications/StatsBar.app`._]]></description>
+      <enclosure url="https://github.com/Matrix-I/stats-bar/releases/download/v2.15.0/StatsBar-v2.15.0.dmg" sparkle:edSignature="9Hnue7LpGKFoXxRFw6fRUboJ8aN3yFAOtBNTAJw8UF27rJdVlnao5Yr0pWEoCxWs0ijIccGh6ZU7BLspbg4UAA==" length="2752835" type="application/octet-stream" />
+    </item>
+    <item>
       <title>Version 2.14.1</title>
       <pubDate>Sun, 08 Nov 2026 09:22:20 +0700</pubDate>
       <sparkle:version>2.14.1</sparkle:version>
