@@ -88,9 +88,9 @@ final class NetworkReader: NSObject, ObservableObject {
     }
 
     /// Called by the popover's visibility reporter. Opening kicks an immediate full refresh so the
-    /// tab isn't blank on first paint (and, when TOP PROCESSES has no usable baseline, a second quick
-    /// sweep so it fills in within ~0.4 s rather than on the next tick); closing parks the timer
-    /// (unless the menu-bar item keeps it live).
+    /// tab isn't blank on first paint (and, while TOP PROCESSES is primed but unmeasured or has no
+    /// usable baseline, a second quick sweep so it fills in within ~0.4 s rather than on the next
+    /// tick); closing parks the timer (unless the menu-bar item keeps it live).
     func setPanelOpen(_ open: Bool) {
         panelOpen = open
         applyCadence()
@@ -116,7 +116,24 @@ final class NetworkReader: NSObject, ObservableObject {
     /// A full, forced refresh across all three cadences — used on open and by the Refresh button.
     func refresh() {
         fastRefresh(full: true)
-        if panelOpen { maybeReadTopProcesses() }
+        if panelOpen {
+            maybeReadTopProcesses()
+            // A baseline already primed but never measured usually comes from a close-and-reopen
+            // inside a second: the earlier open's quick sweep bailed on the closed popover, and this
+            // open's own sweep is dropped by the 1 s throttle, so no completion handler will schedule
+            // the follow-up and "Measuring…" would wait for the next tick. Whether the reopen's own
+            // sweep was throttled is not known here (outside that second it runs and measures), so
+            // this only schedules; scheduleQuickSweep re-checks the tracker when it fires and skips
+            // if a measurement has landed meanwhile, which makes the schedule harmless either way. A
+            // no-baseline state is left to the sweep just requested, whose completion handler
+            // schedules it (also covering a priming sweep still in flight from before the close).
+            // The Refresh button lands here too; the condition is the same and the sweep is the one
+            // it would want, so it is not special-cased. scheduleQuickSweep is idempotent while one
+            // is pending.
+            if processRates.isPrimedAwaitingMeasurement(atNanoseconds: DispatchTime.now().uptimeNanoseconds) {
+                scheduleQuickSweep()
+            }
+        }
         maybePing(force: true)
         maybePublicIP(force: true)
     }
@@ -288,7 +305,8 @@ final class NetworkReader: NSObject, ObservableObject {
                 return NetworkProcess(pid: rate.pid, name: name, bytesPerSec: rate.totalPerSec, icon: icon)
             }
             // Republish right away so the table appears on the tick that measured it, rather than one
-            // tick later — the first two sweeps produce nothing at all, and waiting adds a third.
+            // tick later — the first sweep only primes, so the table is empty until the second, and
+            // waiting for the next tick after that would add a third.
             var cur = self.info
             cur.topProcesses = self.cachedTopProcesses
             cur.processStatus = self.cachedProcessStatus
@@ -296,15 +314,21 @@ final class NetworkReader: NSObject, ObservableObject {
         }
     }
 
-    /// Second sweep for a popover that opened with no usable baseline. Popover-only like the rest: it
-    /// is skipped if the popover closed during the delay, so nothing samples in the background.
+    /// Second sweep for a popover that opened with no usable baseline, or with one primed and never
+    /// measured. Popover-only like the rest: it is skipped if the popover closed during the delay, so
+    /// nothing samples in the background. It is also skipped if a measurement landed during the delay
+    /// (a normal sweep that passed the throttle on a reopen), so the schedule is safe to request
+    /// whether or not the sweep that prompted it was itself throttled: the predicate is re-evaluated
+    /// at fire time and stays true after a priming completion and after a throttled reopen.
     private func scheduleQuickSweep() {
         guard !quickSweepPending else { return }
         quickSweepPending = true
         DispatchQueue.main.asyncAfter(deadline: .now() + Self.quickSweepDelay) { [weak self] in
             guard let self else { return }
             self.quickSweepPending = false
-            guard self.panelOpen else { return }
+            guard self.panelOpen,
+                  self.processRates.isPrimedAwaitingMeasurement(atNanoseconds: DispatchTime.now().uptimeNanoseconds)
+            else { return }
             self.maybeReadTopProcesses(force: true)
         }
     }

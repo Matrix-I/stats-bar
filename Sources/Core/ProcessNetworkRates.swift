@@ -78,6 +78,17 @@ struct ProcessNetworkRates {
         return Self.elapsedSeconds(from: last, to: now) > Self.maximumInterval
     }
 
+    /// Whether a usable baseline exists but no measurement has been taken from it: primed, and not
+    /// yet measured. This is the state a popover that closes and reopens within a second finds the
+    /// tracker in — the earlier open's priming sweep set the baseline, the quick follow-up bailed
+    /// because the popover had closed, and the reopen's own sweep is dropped by the 1 s throttle — so
+    /// `needsBaseline` is false and nothing else would schedule the follow-up. The reader asks this
+    /// on open to take that sweep itself instead of leaving "Measuring…" up until the next tick.
+    /// Defined from the two existing queries so it inherits `update`'s boundary rather than restating it.
+    func isPrimedAwaitingMeasurement(atNanoseconds now: UInt64) -> Bool {
+        !hasMeasured && !needsBaseline(atNanoseconds: now)
+    }
+
     /// Seconds between two monotonic readings, 0 if they are somehow reversed — the alternative on
     /// UInt64 is a trap rather than a negative number.
     private static func elapsedSeconds(from last: UInt64, to now: UInt64) -> Double {

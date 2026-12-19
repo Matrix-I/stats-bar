@@ -262,4 +262,52 @@ struct ProcessNetworkRatesTests {
         let cleared = pastLimit.update(with: [sample(1, in: 100, out: 0)], atNanoseconds: second + limit + 1)
         #expect(cleared.isEmpty)
     }
+
+    // MARK: Primed but not yet measured
+
+    // The reader asks this on open to cover a reopen within a second of the last one: the previous
+    // open's priming sweep left a fresh baseline, so needsBaseline is false and the 1 s throttle drops
+    // the reopen's own sweep. Each conjunct is pinned separately, since a test that only varied both
+    // together would pass with either one deleted.
+
+    @Test("a tracker that has never seen a sweep is not awaiting a measurement, it needs a baseline")
+    func freshTrackerIsNotAwaitingMeasurement() {
+        #expect(!ProcessNetworkRates().isPrimedAwaitingMeasurement(atNanoseconds: 5 * second))
+    }
+
+    @Test("after the priming sweep the tracker awaits its first measurement")
+    func primedTrackerAwaitsMeasurement() {
+        var rates = ProcessNetworkRates()
+        rates.update(with: [sample(1, in: 0, out: 0)], atNanoseconds: second)
+        #expect(rates.isPrimedAwaitingMeasurement(atNanoseconds: second + second / 2))
+    }
+
+    @Test("once a measurement has been taken the tracker stops awaiting one, even if the table is empty")
+    func measuredTrackerIsNotAwaiting() {
+        var rates = ProcessNetworkRates()
+        rates.update(with: [sample(1, in: 0, out: 0)], atNanoseconds: second)
+        rates.update(with: [sample(1, in: 0, out: 0)], atNanoseconds: 2 * second)   // quiet: no rows
+        #expect(rates.hasMeasured)
+        #expect(!rates.isPrimedAwaitingMeasurement(atNanoseconds: 2 * second + second / 2))
+    }
+
+    @Test("a stale baseline is not awaiting a measurement, because a sweep would only re-prime it")
+    func staleBaselineIsNotAwaiting() {
+        let limit = UInt64(ProcessNetworkRates.maximumInterval) * second
+        var rates = ProcessNetworkRates()
+        rates.update(with: [sample(1, in: 0, out: 0)], atNanoseconds: second)
+        #expect(rates.isPrimedAwaitingMeasurement(atNanoseconds: second + limit))
+        #expect(!rates.isPrimedAwaitingMeasurement(atNanoseconds: second + limit + 1))
+    }
+
+    @Test("a re-prime after a gap awaits a measurement again")
+    func rePrimeAwaitsAgain() {
+        var rates = ProcessNetworkRates()
+        rates.update(with: [sample(1, in: 0, out: 0)], atNanoseconds: second)
+        rates.update(with: [sample(1, in: 100, out: 0)], atNanoseconds: 2 * second)
+        #expect(rates.hasMeasured)
+        let late = 2 * second + 60 * second
+        rates.update(with: [sample(1, in: 200, out: 0)], atNanoseconds: late)   // gap: clears and re-primes
+        #expect(rates.isPrimedAwaitingMeasurement(atNanoseconds: late + second / 2))
+    }
 }
