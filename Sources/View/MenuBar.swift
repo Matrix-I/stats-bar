@@ -313,3 +313,36 @@ func desktopPowerMenuBarImage() -> NSImage {
     img.isTemplate = true
     return img
 }
+
+/// Desktop Mac (no battery) + phone in one template image: the bolt that stands in for the Mac, then the
+/// phone glyph and its battery. Composited like `dualMenuBarImage` so the item stays a single image.
+/// Without this a Mac mini with "Show iPhone in menu bar" on drew a lone bolt and never the phone.
+@MainActor
+func boltWithPhoneMenuBarImage(phonePct: Int, phoneCharging: Bool, phoneSymbol: String,
+                               showPercent: Bool) -> NSImage {
+    let h: CGFloat = 13, symH: CGFloat = 10
+    let bolt = desktopPowerMenuBarImage()
+    let phoneBat = batteryMenuBarImage(level: Double(phonePct) / 100, charging: phoneCharging,
+                                       percent: showPercent ? phonePct : nil)
+    let phone = NSImage(systemSymbolName: phoneSymbol, accessibilityDescription: nil)
+    phone?.isTemplate = true
+    let phoneW = phone.map { symH * ($0.size.width / max($0.size.height, 1)) } ?? 0
+    let gap: CGFloat = 2.5, bigGap: CGFloat = 6
+    let boltH = min(bolt.size.height, h)
+    let total = bolt.size.width + bigGap + phoneW + gap + phoneBat.size.width
+
+    let img = NSImage(size: NSSize(width: total, height: h), flipped: false) { _ in
+        var x: CGFloat = 0
+        bolt.draw(in: NSRect(x: x, y: (h - boltH) / 2, width: bolt.size.width, height: boltH),
+                  from: .zero, operation: .sourceOver, fraction: 1)
+        x += bolt.size.width + bigGap
+        phone?.draw(in: NSRect(x: x, y: (h - symH) / 2, width: phoneW, height: symH),
+                    from: .zero, operation: .sourceOver, fraction: 1)
+        x += phoneW + gap
+        phoneBat.draw(in: NSRect(x: x, y: 0, width: phoneBat.size.width, height: h),
+                      from: .zero, operation: .sourceOver, fraction: 1)
+        return true
+    }
+    img.isTemplate = true
+    return img
+}
