@@ -58,13 +58,42 @@ struct ProcessNetworkRates {
     /// the table showing real figures instead of blanking — the same choice ThroughputTracker makes.
     private(set) var rates: [ProcessNetworkRate] = []
 
-    /// Whether a measurement has ever completed. An empty `rates` is ambiguous on its own — processes
-    /// that moved nothing are not rows, so a quiet machine and a tracker that has only ever seen its
-    /// first sweep both come out empty — and the view says different things about the two. Without
-    /// this the idle case reads "Measuring…" forever.
+    /// Whether the rates in force came from a measurement since the last (re-)prime. An empty `rates`
+    /// is ambiguous on its own — processes that moved nothing are not rows, so a quiet machine and a
+    /// tracker that has only just (re-)primed both come out empty — and the view says different
+    /// things about the two. Without this the idle case reads "Measuring…" forever.
     private(set) var hasMeasured = false
 
     init() {}
+
+    /// Whether a sweep taken at `now` could only prime the baseline: nothing has been sampled yet, or
+    /// the last sample is older than `maximumInterval`, so `update` would clear and re-prime instead
+    /// of measuring. The reader asks this when the popover opens, because the first measured table
+    /// otherwise waits for the next 1 Hz tick and the popover sits on "Measuring…" for over a second;
+    /// knowing the sweep in hand is only a primer is what lets it take the follow-up straight away.
+    /// The boundary is `update`'s own (`elapsed <= maximumInterval` still measures), via the shared
+    /// `elapsedSeconds`, so the two cannot drift apart.
+    func needsBaseline(atNanoseconds now: UInt64) -> Bool {
+        guard let last = lastSampleNanos else { return true }
+        return Self.elapsedSeconds(from: last, to: now) > Self.maximumInterval
+    }
+
+    /// Whether a usable baseline exists but no measurement has been taken from it: primed, and not
+    /// yet measured. This is the state a popover that closes and reopens within a second finds the
+    /// tracker in — the earlier open's priming sweep set the baseline, the quick follow-up bailed
+    /// because the popover had closed, and the reopen's own sweep is dropped by the 1 s throttle — so
+    /// `needsBaseline` is false and nothing else would schedule the follow-up. The reader asks this
+    /// on open to take that sweep itself instead of leaving "Measuring…" up until the next tick.
+    /// Defined from the two existing queries so it inherits `update`'s boundary rather than restating it.
+    func isPrimedAwaitingMeasurement(atNanoseconds now: UInt64) -> Bool {
+        !hasMeasured && !needsBaseline(atNanoseconds: now)
+    }
+
+    /// Seconds between two monotonic readings, 0 if they are somehow reversed — the alternative on
+    /// UInt64 is a trap rather than a negative number.
+    private static func elapsedSeconds(from last: UInt64, to now: UInt64) -> Double {
+        now >= last ? Double(now - last) / 1_000_000_000 : 0
+    }
 
     /// Feed one sweep of counters. Returns the rates now in force, ranked, highest first.
     ///
@@ -75,12 +104,15 @@ struct ProcessNetworkRates {
         defer { prime(with: samples, at: now) }
 
         guard let last = lastSampleNanos else { return [] }   // first sweep: nothing to measure against
-        // Subtracting monotonic readings, so `now` should never precede `last`; guarded anyway because
-        // the alternative on UInt64 is a trap rather than a negative number.
-        let elapsed = now >= last ? Double(now - last) / 1_000_000_000 : 0
+        // Monotonic readings, so `now` should never precede `last`; elapsedSeconds guards it anyway.
+        let elapsed = Self.elapsedSeconds(from: last, to: now)
         guard elapsed >= Self.minimumInterval else { return rates }
         guard elapsed <= Self.maximumInterval else {
             rates = []
+            // Re-priming throws the measurement away, so the empty table that follows means "not
+            // measured yet" again, not "measured and quiet". Left true from an earlier session, it
+            // showed "No process is moving data" for the second the new baseline takes.
+            hasMeasured = false
             return rates
         }
 

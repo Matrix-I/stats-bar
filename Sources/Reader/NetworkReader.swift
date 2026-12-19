@@ -53,6 +53,15 @@ final class NetworkReader: NSObject, ObservableObject {
     private lazy var processRead = ThrottledBackgroundValue<ProcessNetwork.Reading>(
         label: "NetworkReader.processes", every: 1)
     nonisolated private static let processCount = 5
+    // Delay before the quick second sweep taken when the popover opens without a usable baseline. It
+    // must clear ProcessNetworkRates.minimumInterval (0.2 s), below which update() declines to measure,
+    // and a sweep itself takes up to ~90 ms, so 0.3 s keeps the window at or above ~0.3 s while the
+    // table still fills in well under half a second. The price is a noisier first figure: a true
+    // bytes/elapsed rate over a short window, corrected by the next 1 Hz sweep.
+    nonisolated private static let quickSweepDelay: TimeInterval = 0.3
+    // True from scheduling the quick follow-up until it fires, so a close/reopen inside the delay
+    // cannot queue a second one.
+    private var quickSweepPending = false
 
     private var lastPingAt: DispatchTime?
     private var lastPublicIPAt: DispatchTime?
@@ -79,7 +88,9 @@ final class NetworkReader: NSObject, ObservableObject {
     }
 
     /// Called by the popover's visibility reporter. Opening kicks an immediate full refresh so the
-    /// tab isn't blank on first paint; closing parks the timer (unless the menu-bar item keeps it live).
+    /// tab isn't blank on first paint (and, while TOP PROCESSES is primed but unmeasured or has no
+    /// usable baseline, a second quick sweep so it fills in within ~0.4 s rather than on the next
+    /// tick); closing parks the timer (unless the menu-bar item keeps it live).
     func setPanelOpen(_ open: Bool) {
         panelOpen = open
         applyCadence()
@@ -105,7 +116,24 @@ final class NetworkReader: NSObject, ObservableObject {
     /// A full, forced refresh across all three cadences — used on open and by the Refresh button.
     func refresh() {
         fastRefresh(full: true)
-        if panelOpen { maybeReadTopProcesses() }
+        if panelOpen {
+            maybeReadTopProcesses()
+            // A baseline already primed but never measured usually comes from a close-and-reopen
+            // inside a second: the earlier open's quick sweep bailed on the closed popover, and this
+            // open's own sweep is dropped by the 1 s throttle, so no completion handler will schedule
+            // the follow-up and "Measuring…" would wait for the next tick. Whether the reopen's own
+            // sweep was throttled is not known here (outside that second it runs and measures), so
+            // this only schedules; scheduleQuickSweep re-checks the tracker when it fires and skips
+            // if a measurement has landed meanwhile, which makes the schedule harmless either way. A
+            // no-baseline state is left to the sweep just requested, whose completion handler
+            // schedules it (also covering a priming sweep still in flight from before the close).
+            // The Refresh button lands here too; the condition is the same and the sweep is the one
+            // it would want, so it is not special-cased. scheduleQuickSweep is idempotent while one
+            // is pending.
+            if processRates.isPrimedAwaitingMeasurement(atNanoseconds: DispatchTime.now().uptimeNanoseconds) {
+                scheduleQuickSweep()
+            }
+        }
         maybePing(force: true)
         maybePublicIP(force: true)
     }
@@ -249,14 +277,22 @@ final class NetworkReader: NSObject, ObservableObject {
     /// hoisting it above the rank would turn five of them into one for every process with a socket.
     /// It runs on the main thread here rather than in `produce`, because it is an AppKit call and
     /// five of them a second is nothing.
-    private func maybeReadTopProcesses() {
-        processRead.request(produce: { ProcessNetwork.read() }) { [weak self] reading in
+    ///
+    /// `force` bypasses the 1 s throttle for the quick follow-up sweep, which by design lands ~0.3 s
+    /// after the priming one; the in-flight guard still applies.
+    private func maybeReadTopProcesses(force: Bool = false) {
+        processRead.request(force: force, produce: { ProcessNetwork.read() }) { [weak self] reading in
             guard let self else { return }
-            let ranked = self.processRates.update(with: reading.samples,
-                                                  atNanoseconds: DispatchTime.now().uptimeNanoseconds)
+            let now = DispatchTime.now().uptimeNanoseconds
+            // Asked before update(), which re-primes: this sweep is a primer when there was no usable
+            // baseline, and then the table is empty until a second sweep — scheduled below.
+            let wasPriming = self.processRates.needsBaseline(atNanoseconds: now)
+            let ranked = self.processRates.update(with: reading.samples, atNanoseconds: now)
+            if wasPriming && self.panelOpen { self.scheduleQuickSweep() }
             // A read error wins; otherwise an empty table means "nothing is moving" once a measurement
             // has actually completed, and "still measuring" before that. The first sweep only ever
-            // primes the baseline, so that second state is real and about a second long.
+            // primes the baseline, so that second state is real; on open it lasts ~0.4 s (the quick
+            // follow-up sweep), otherwise until the next 1 Hz tick.
             if let status = reading.status {
                 self.cachedProcessStatus = status
             } else if ranked.isEmpty && self.processRates.hasMeasured {
@@ -269,11 +305,31 @@ final class NetworkReader: NSObject, ObservableObject {
                 return NetworkProcess(pid: rate.pid, name: name, bytesPerSec: rate.totalPerSec, icon: icon)
             }
             // Republish right away so the table appears on the tick that measured it, rather than one
-            // tick later — the first two sweeps produce nothing at all, and waiting adds a third.
+            // tick later — the first sweep only primes, so the table is empty until the second, and
+            // waiting for the next tick after that would add a third.
             var cur = self.info
             cur.topProcesses = self.cachedTopProcesses
             cur.processStatus = self.cachedProcessStatus
             self.info = cur
+        }
+    }
+
+    /// Second sweep for a popover that opened with no usable baseline, or with one primed and never
+    /// measured. Popover-only like the rest: it is skipped if the popover closed during the delay, so
+    /// nothing samples in the background. It is also skipped if a measurement landed during the delay
+    /// (a normal sweep that passed the throttle on a reopen), so the schedule is safe to request
+    /// whether or not the sweep that prompted it was itself throttled: the predicate is re-evaluated
+    /// at fire time and stays true after a priming completion and after a throttled reopen.
+    private func scheduleQuickSweep() {
+        guard !quickSweepPending else { return }
+        quickSweepPending = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.quickSweepDelay) { [weak self] in
+            guard let self else { return }
+            self.quickSweepPending = false
+            guard self.panelOpen,
+                  self.processRates.isPrimedAwaitingMeasurement(atNanoseconds: DispatchTime.now().uptimeNanoseconds)
+            else { return }
+            self.maybeReadTopProcesses(force: true)
         }
     }
 
