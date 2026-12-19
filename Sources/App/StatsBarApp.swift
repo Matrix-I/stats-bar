@@ -490,7 +490,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         switch metric {
         case .battery:
             let info = batteryReader.info
-            if !info.hasBattery { return "Plugged in, no battery" }
+            if !info.hasBattery {
+                // Same inputs and order as batteryGlyph(), so the label describes the glyph on screen.
+                if case .boltWithPhone(let kind, let r) = currentBatteryChoice() {
+                    return "Plugged in, no battery, \(kind == .iPhone ? "iPhone" : "Android") \(r.percent)%"
+                        + (r.charging ? ", charging" : "")
+                }
+                return "Plugged in, no battery"
+            }
             return "Battery \(roundedInt(info.chargePercent))%" + (info.isPluggedIn ? ", charging" : "")
         case .cpu:
             return "CPU \(roundedInt(cpuReader.info.usagePercent))%"
@@ -518,6 +525,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         showAndroidMenuBar = defaults.bool(forKey: "showAndroidMenuBar")
     }
 
+    /// The Core decision over live readings, shared by the glyph and its VoiceOver label so the two
+    /// cannot disagree about whether a phone is on screen.
+    private func currentBatteryChoice() -> BatteryGlyphChoice {
+        let ios = iosReader.devices.first
+        let android = androidReader.devices.first
+        return BatteryGlyphChoice.choose(
+            hasBattery: batteryReader.info.hasBattery,
+            showIPhone: showIPhoneMenuBar,
+            iPhone: ios?.chargePercent.map { PhoneReading(percent: roundedInt($0), charging: ios?.isPluggedIn ?? false) },
+            showAndroid: showAndroidMenuBar,
+            android: android?.levelPercent.map { PhoneReading(percent: $0, charging: android?.isPluggedIn ?? false) })
+    }
+
     /// The battery status-item glyph, mirroring the old MenuBarLabel logic: a combined Mac+phone glyph
     /// when the iPhone/Android menu-bar toggle is on and a device is readable, otherwise the plain Mac
     /// battery. iPhone wins over Android when both are present, to keep the item from growing a third
@@ -525,33 +545,34 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     /// rebuilds the image only when one of those inputs changes rather than every tick.
     private func batteryGlyph() -> (key: String, render: () -> NSImage) {
         let showPercent = showMenuBarPercent
-        let showIPhone = showIPhoneMenuBar
-        let showAndroid = showAndroidMenuBar
         let info = batteryReader.info
         let macPct = roundedInt(info.chargePercent)
         let pct = showPercent ? 1 : 0
 
-        // Desktop Mac (no battery): a lone bolt, never "0%" or a battery outline.
-        if !info.hasBattery {
-            return ("nobattery", { desktopPowerMenuBarImage() })
-        }
+        // The order lives in Core (BatteryGlyphChoice) so a test can pin it: a desktop Mac (no battery)
+        // gets a bolt, never "0%" or a battery outline, but a phone the user asked for still shows.
+        let choice = currentBatteryChoice()
+        func symbol(_ kind: PhoneKind) -> String { kind == .iPhone ? "iphone" : "candybarphone" }
+        func tag(_ kind: PhoneKind) -> String { kind == .iPhone ? "ios" : "android" }
 
-        if showIPhone, let ios = iosReader.devices.first, let cp = ios.chargePercent {
-            let phonePct = roundedInt(cp)
-            let key = "ios|\(pct)|\(macPct)|\(info.isPluggedIn ? 1 : 0)|\(phonePct)|\(ios.isPluggedIn ? 1 : 0)"
+        switch choice {
+        case .boltOnly:
+            return ("nobattery", { desktopPowerMenuBarImage() })
+        case .boltWithPhone(let kind, let r):
+            let key = "bolt|\(tag(kind))|\(pct)|\(r.percent)|\(r.charging ? 1 : 0)"
+            return (key, {
+                boltWithPhoneMenuBarImage(phonePct: r.percent, phoneCharging: r.charging,
+                                          phoneSymbol: symbol(kind), showPercent: showPercent)
+            })
+        case .macWithPhone(let kind, let r):
+            let key = "\(tag(kind))|\(pct)|\(macPct)|\(info.isPluggedIn ? 1 : 0)|\(r.percent)|\(r.charging ? 1 : 0)"
             return (key, {
                 dualMenuBarImage(macPct: macPct, macCharging: info.isPluggedIn,
-                                 phonePct: phonePct, phoneCharging: ios.isPluggedIn,
-                                 phoneSymbol: "iphone", showPercent: showPercent)
+                                 phonePct: r.percent, phoneCharging: r.charging,
+                                 phoneSymbol: symbol(kind), showPercent: showPercent)
             })
-        }
-        if showAndroid, let android = androidReader.devices.first, let level = android.levelPercent {
-            let key = "android|\(pct)|\(macPct)|\(info.isPluggedIn ? 1 : 0)|\(level)|\(android.isPluggedIn ? 1 : 0)"
-            return (key, {
-                dualMenuBarImage(macPct: macPct, macCharging: info.isPluggedIn,
-                                 phonePct: level, phoneCharging: android.isPluggedIn,
-                                 phoneSymbol: "candybarphone", showPercent: showPercent)
-            })
+        case .macOnly:
+            break
         }
         let key = "mac|\(pct)|\(macPct)|\(info.isPluggedIn ? 1 : 0)"
         return (key, {
