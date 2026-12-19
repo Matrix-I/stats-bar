@@ -205,8 +205,9 @@ struct NetworkSection: View {
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .leading)
         } else if info.topProcesses.isEmpty {
-            // Every rate needs two samples, so the first tick after the popover opens has nothing to
-            // show yet. Distinguished from the quiet-network case by NetworkReader, which fills in
+            // Every rate needs two samples, so the first sweep after the popover opens has nothing to
+            // show yet; NetworkReader takes the second one ~0.3 s later, so this is brief.
+            // Distinguished from the quiet-network case by NetworkReader, which fills in
             // processStatus once a measurement has actually happened.
             Text("Measuring…")
                 .font(.caption2).foregroundStyle(.secondary)

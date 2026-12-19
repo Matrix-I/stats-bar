@@ -67,6 +67,25 @@ struct ProcessNetworkRatesTests {
         #expect(next.first?.bytesInPerSec == 1_000)
     }
 
+    @Test("a sweep after a gap re-primes, so the earlier measurement no longer counts")
+    func gapSweepClearsHasMeasured() {
+        // hasMeasured is what lets the view say "nothing is moving" instead of "Measuring…" for an
+        // empty table. A sweep after more than maximumInterval clears the rates and only re-primes, so
+        // an empty table then means "not measured yet" again; a flag left over from an earlier session
+        // would put "No process is moving data" on screen for the second the new baseline takes.
+        var rates = ProcessNetworkRates()
+        rates.update(with: [sample(1, in: 1_000, out: 0)], atNanoseconds: second)
+        rates.update(with: [sample(1, in: 2_000, out: 0)], atNanoseconds: 2 * second)
+        #expect(rates.hasMeasured)
+        let gap = UInt64(ProcessNetworkRates.maximumInterval) * second + 3 * second
+        let out = rates.update(with: [sample(1, in: 3_000, out: 0)], atNanoseconds: gap)
+        #expect(out.isEmpty)
+        #expect(rates.hasMeasured == false)
+        // The next sweep after the re-prime measures again and restores it.
+        rates.update(with: [sample(1, in: 4_000, out: 0)], atNanoseconds: gap + second)
+        #expect(rates.hasMeasured)
+    }
+
     // MARK: pid reuse — the case that crashes rather than misreports
 
     @Test("counters that fall are re-baselined instead of subtracted")
@@ -194,5 +213,53 @@ struct ProcessNetworkRatesTests {
         let out = rates.update(with: [sample(9, "a", in: 100, out: 0), sample(4, "b", in: 100, out: 0)],
                                atNanoseconds: 2 * second)
         #expect(out.map(\.pid) == [4, 9])
+    }
+
+    // MARK: Does the next sweep only prime?
+
+    // The reader asks this when the popover opens, to decide whether to take a quick second sweep
+    // instead of leaving the table on "Measuring…" until the next 1 Hz tick. A wrong answer in either
+    // direction is invisible in the numbers: true when a baseline exists wastes a subprocess, false
+    // when it does not leaves the table blank for a second.
+
+    @Test("a tracker that has never seen a sweep needs a baseline")
+    func freshTrackerNeedsBaseline() {
+        let rates = ProcessNetworkRates()
+        #expect(rates.needsBaseline(atNanoseconds: 5 * second))
+    }
+
+    @Test("right after a sweep the baseline is usable")
+    func baselineUsableAfterSweep() {
+        var rates = ProcessNetworkRates()
+        rates.update(with: [sample(1, in: 0, out: 0)], atNanoseconds: second)
+        #expect(!rates.needsBaseline(atNanoseconds: second + second / 2))
+        // Even a clock reading that precedes the last sweep must answer, not trap on UInt64.
+        #expect(!rates.needsBaseline(atNanoseconds: second - 1))
+    }
+
+    @Test("a baseline older than maximumInterval needs replacing")
+    func staleBaselineNeedsReplacing() {
+        var rates = ProcessNetworkRates()
+        rates.update(with: [sample(1, in: 0, out: 0)], atNanoseconds: second)
+        #expect(rates.needsBaseline(atNanoseconds: second + 11 * second))
+    }
+
+    @Test("the staleness boundary is the same one update() measures against")
+    func boundaryMatchesUpdate() {
+        // At exactly maximumInterval update() still measures, so the baseline is still usable; one
+        // nanosecond later it clears and re-primes, so the baseline is not. If the two disagreed the
+        // reader would either skip a needed quick sweep or take one that is not needed.
+        let limit = UInt64(ProcessNetworkRates.maximumInterval) * second
+        var atLimit = ProcessNetworkRates()
+        atLimit.update(with: [sample(1, in: 0, out: 0)], atNanoseconds: second)
+        #expect(!atLimit.needsBaseline(atNanoseconds: second + limit))
+        let measured = atLimit.update(with: [sample(1, in: 100, out: 0)], atNanoseconds: second + limit)
+        #expect(measured.count == 1)
+
+        var pastLimit = ProcessNetworkRates()
+        pastLimit.update(with: [sample(1, in: 0, out: 0)], atNanoseconds: second)
+        #expect(pastLimit.needsBaseline(atNanoseconds: second + limit + 1))
+        let cleared = pastLimit.update(with: [sample(1, in: 100, out: 0)], atNanoseconds: second + limit + 1)
+        #expect(cleared.isEmpty)
     }
 }
