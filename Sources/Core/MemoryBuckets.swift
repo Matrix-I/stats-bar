@@ -115,10 +115,11 @@ struct MemoryBuckets: Equatable {
     }
 
     /// Memory Used as Activity Monitor reports it: installed − file-backed − free, written here as the
-    /// buckets that make it up. Purgeable is therefore in both this and Cached Files. Apple does not
-    /// document the formula; it is inferred from two Activity Monitor readings matched to same-second
-    /// vm_stat output on one 24 GiB Apple Silicon Mac, where App + Wired + Compressed alone read about
-    /// 0.7 GiB low.
+    /// buckets that make it up. Purgeable is therefore in both this and Cached Files. The two forms agree
+    /// while the buckets don't overlap past `installed`; beyond that `reserved` clamps at 0 and this sum
+    /// is the larger. Apple does not document the formula; it is inferred from two Activity Monitor
+    /// readings matched to same-second vm_stat output on one 24 GiB Apple Silicon Mac, where App + Wired
+    /// + Compressed alone read about 0.7 GiB low.
     ///
     /// Plain `+`: these are parts of physical RAM, so the sum can't come near UInt64's ceiling — and
     /// were that assumption ever to break, trapping beats a silent wrap.
@@ -138,11 +139,12 @@ struct MemoryBuckets: Equatable {
     /// Installed RAM that the VM never accounts for. Named rather than banked in Free, because it is
     /// memory that is NOT AVAILABLE, not memory that is idle.
     ///
-    /// This is the bug this file was rewritten for. Free used to be `installed − used − cached`, so
-    /// every byte of the carveout landed in it: the panel reported 0.66 GB free on a machine that was
-    /// 3.11 GB into swap and had 0.05 GB genuinely free, and the row had a hard floor of 0.60 GB that
-    /// it could never print below. The relative error grew without bound as memory ran out — measured
-    /// between 2.1x and 12.75x — so the figure was least trustworthy exactly when someone looked at it.
+    /// This is the bug this file was rewritten for. Free used to be
+    /// `installed − (app + wired + compressed) − cached`, so every byte of the carveout landed in it: the
+    /// panel reported 0.66 GB free on a machine that was 3.11 GB into swap and had 0.05 GB genuinely
+    /// free, and the row had a hard floor of 0.60 GB that it could never print below. The relative error
+    /// grew without bound as memory ran out — measured between 2.1x and 12.75x — so the figure was least
+    /// trustworthy exactly when someone looked at it.
     /// Guarded: a torn read can put the buckets a few pages past `installed`.
     var reserved: UInt64 { installed > total ? installed - total : 0 }
 
