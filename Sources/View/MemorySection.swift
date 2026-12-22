@@ -134,7 +134,8 @@ struct MemoryDetailView: View {
 
     @ViewBuilder
     private var details: some View {
-        // Used total + the proportional App | Wired | Compressed | Free bar.
+        // Used total + the proportional App | Wired | Compressed | Cached | Free bar. Used is more than
+        // the first three segments: it also counts purgeable (drawn within Cached) and Reserved.
         VStack(alignment: .leading, spacing: 6) {
             HStack(alignment: .firstTextBaseline) {
                 Text("Used").font(.system(size: 14)).foregroundStyle(.primary)
