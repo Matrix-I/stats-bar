@@ -77,10 +77,11 @@ struct MemoryDetailView: View {
     /// Total installed RAM shown above the rings, e.g. "16 GB" — macOS ships exact power-of-two-GiB
     /// modules, so the rounded whole number is accurate. The analog of the CPU tab's chip subtitle.
     ///
-    /// `installed`, not `total`: this is the one place the nameplate belongs, because it is the number
-    /// on the spec sheet and the one a reader can check. `total` is smaller by the firmware carveout —
-    /// showing it here would announce a 16 GB Mac as a 15 GB one, which is the trade the two-field
-    /// split exists to avoid. The carveout is accounted for in the DETAILS list instead, as Reserved.
+    /// `installed`, not `total`: this is the one place the nameplate is displayed (`usedFraction` divides
+    /// by it too), because it is the number on the spec sheet and the one a reader can check. `total` is
+    /// smaller by the firmware carveout — showing it here would announce a 16 GB Mac as a 15 GB one,
+    /// which is the trade the two-field split exists to avoid. The carveout is accounted for in the
+    /// DETAILS list instead, as Reserved.
     private var totalText: String {
         String(format: "%.0f GB", Double(info.installed) / 1_073_741_824)
     }
@@ -134,7 +135,8 @@ struct MemoryDetailView: View {
 
     @ViewBuilder
     private var details: some View {
-        // Used total + the proportional App | Wired | Compressed | Free bar.
+        // Used total + the proportional App | Wired | Compressed | Cached | Free bar. Used is more than
+        // the first three segments: it also counts purgeable (drawn within Cached) and Reserved.
         VStack(alignment: .leading, spacing: 6) {
             HStack(alignment: .firstTextBaseline) {
                 Text("Used").font(.system(size: 14)).foregroundStyle(.primary)

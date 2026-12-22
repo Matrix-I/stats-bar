@@ -60,7 +60,8 @@ struct MemoryBucketsTests {
         // What 62cf4f1 did: subtract only `used` from the total, leaving every reclaimable file page
         // sitting in Free. The gap between that and the truth is the whole Cached bucket — 3.28 GB
         // here, the same order as the 3.2 GB measured on the real machine.
-        let freeAsTheBugComputedIt = Self.sixteenGiB - b.used
+        // "Used" is spelled out as it was then; today's `used` counts more.
+        let freeAsTheBugComputedIt = Self.sixteenGiB - (b.app + b.wired + b.compressed)
         #expect(b.free == 6_857_949_184)
         #expect(freeAsTheBugComputedIt - b.free == b.cached)
         #expect(b.cached == 3_276_800_000)
@@ -101,7 +102,7 @@ struct MemoryBucketsTests {
         #expect(b.free == 61_390_848)          // 3,747 pages: 0.06 GB
         // What the panel printed for the same machine, and why the report said 0.66: the old formula,
         // reproduced here so the regression has a number attached rather than a description.
-        let asShipped = b.installed - b.used - b.cached
+        let asShipped = b.installed - (b.app + b.wired + b.compressed) - b.cached
         #expect(asShipped == 710_639_616)      // 0.66 GB — 11.6x the truth
         #expect(asShipped - b.free == b.reserved)
 
@@ -128,6 +129,47 @@ struct MemoryBucketsTests {
         #expect(Self.reported.free == UInt64(7_450 - 3_703) * Self.kernelPage)
     }
 
+    // MARK: Activity Monitor's Memory Used
+
+    /// A 24 GiB Apple Silicon Mac, built from a vm_stat line recorded in the same second as an Activity
+    /// Monitor screenshot. Arguments are GiB to two decimals, the precision they were logged at. `app`
+    /// excludes purgeable and `free` excludes speculative, as vm_stat and the panel print them; the
+    /// kernel's own fields include both, so they are added back here.
+    static func matched24GiB(app: Double, wired: Double, compressed: Double, fileBacked: Double,
+                             purgeable: Double, free: Double, speculative: Double) -> MemoryBuckets {
+        func count(_ gib: Double) -> UInt32 { UInt32((gib * 1_073_741_824 / Double(kernelPage)).rounded()) }
+        let counts = VMPageCounts(free: count(free) + count(speculative),
+                                  speculative: count(speculative),
+                                  wired: count(wired),
+                                  compressed: count(compressed),
+                                  internalPages: count(app) + count(purgeable),
+                                  purgeable: count(purgeable),
+                                  external: count(fileBacked))
+        return MemoryBuckets.fromPages(installed: 25_769_803_776, pages: counts, pageSize: kernelPage)
+    }
+
+    @Test("Used and the usage percentage match Activity Monitor — the panel that read 0.7 GB low")
+    func usedMatchesActivityMonitor() {
+        // THE DEFECT: Used was App + Wired + Compressed, which leaves out the purgeable pages and the
+        // Reserved carveout. Activity Monitor counts both as used: its figure is installed RAM minus
+        // file-backed minus free. The expected values are read off its window, not derived here, and
+        // the percentage is that figure over the 24 GiB installed.
+        //
+        // The tolerance absorbs the two-decimal rounding of the inputs (0.04 GiB, or 0.17 points of 24
+        // GiB) and is far below the 0.7 GiB being guarded against.
+        let gib = 1_073_741_824.0
+
+        let first = Self.matched24GiB(app: 10.07, wired: 3.34, compressed: 3.05, fileBacked: 4.70,
+                                      purgeable: 0.20, free: 2.07, speculative: 0.01)
+        #expect(abs(Double(first.used) / gib - 17.23) <= 0.04)
+        #expect(abs(first.usagePercent - 71.79) <= 0.17)
+
+        let second = Self.matched24GiB(app: 9.68, wired: 3.51, compressed: 3.04, fileBacked: 4.62,
+                                       purgeable: 0.13, free: 2.45, speculative: 0.03)
+        #expect(abs(Double(second.used) / gib - 16.93) <= 0.04)
+        #expect(abs(second.usagePercent - 70.54) <= 0.17)
+    }
+
     // MARK: Page counts → bytes
 
     @Test("each bucket is its page count times the page size")
@@ -141,6 +183,7 @@ struct MemoryBucketsTests {
         #expect(b.app == 4_587_520_000)          // 280_000 pages: internal minus purgeable
         #expect(b.cached == 3_276_800_000)       // 180_000 external + 20_000 purgeable
         #expect(b.free == 6_857_949_184)         // 418_576 pages, none of them speculative
+        #expect(b.purgeable == 327_680_000)      //  20_000 pages
     }
 
     @Test("purgeable pages are counted exactly once — out of App, into Cached")
@@ -153,6 +196,14 @@ struct MemoryBucketsTests {
         #expect(b.app == 60 * 4_096)                          // 100 internal − 40 purgeable
         #expect(b.cached == (60 + 40) * 4_096)                // 60 external + the 40 purgeable
         #expect(b.app + b.cached == (100 + 60) * 4_096)
+    }
+
+    @Test("Used, file-backed and Free tile the installed RAM — purgeable is in Used and in Cached")
+    func purgeableIsInBothUsedAndCached() {
+        // Activity Monitor's overlap: adding Used to all of Cached Files would count purgeable twice.
+        for b in [Self.snapshot(), Self.reported] {
+            #expect(b.used + (b.cached - b.purgeable) + b.free == b.installed)
+        }
     }
 
     @Test("swap is carried through untouched")
@@ -191,6 +242,8 @@ struct MemoryBucketsTests {
         #expect(b.used == 1100)
         #expect(b.total == 1200)
         #expect(b.reserved == 0)
+        #expect(b.usedFraction == 1)        // 1100 of 1000 installed, capped
+        #expect(b.usagePercent == 100)
         // The boundary a weaker guard would also pass, which CLAUDE.md names as the untested case: a
         // machine with no carveout at all must leave nothing Reserved, not one byte of it.
         let exact = MemoryBuckets(installed: 1200, app: 800, wired: 300, compressed: 0, cached: 100, free: 0)
@@ -200,7 +253,7 @@ struct MemoryBucketsTests {
 
     // MARK: Fractions
 
-    @Test("fractions are shares of the RAM the VM manages")
+    @Test("the bar's fractions are shares of managed RAM, the used fraction of installed RAM")
     func fractionsAreShares() {
         let b = Self.snapshot()
         // Independent literals, not the code's own expression. `appFraction == Double(app)/Double(total)`
@@ -213,8 +266,8 @@ struct MemoryBucketsTests {
         #expect(abs(b.compressedFraction - 0.047684) < 1e-6)
         #expect(abs(b.cachedFraction - 0.190735) < 1e-6)
         #expect(abs(b.freeFraction - 0.399185) < 1e-6)
-        #expect(abs(b.usedFraction - 0.410080) < 1e-6)
-        #expect(abs(b.usagePercent - 41.0080) < 0.0001)
+        #expect(abs(b.usedFraction - 0.429153) < 1e-6)      // 450,000 of 1,048,576 pages
+        #expect(abs(b.usagePercent - 42.9153) < 0.0001)
         // The invariant the segmented bar depends on: the five drawn widths tile the track with nothing
         // left over and nothing counted twice. Exact for this fixture — every figure is a whole number of
         // 16 KiB pages against a power-of-two total — so the tolerance is only there for a future one.
@@ -225,17 +278,26 @@ struct MemoryBucketsTests {
         #expect(abs(b.pressureFraction - 0.143051) < 1e-6)
     }
 
-    @Test("the rings denominate on managed RAM, not on the nameplate")
-    func fractionsExcludeTheCarveout() {
+    @Test("the carveout is used memory, so a machine with nothing left reads 100%")
+    func carveoutDoesNotCapUsage() {
         // The second half of the defect, and the one that reached four surfaces: the usage percentage
         // feeds the ring, the always-visible menu-bar glyph, the hub's RAM row and the VoiceOver label,
-        // all from this one ratio. Dividing by the nameplate understated it by a constant 3.9% relative,
-        // which put the colour ramp a band late and capped the figure at 96% — it could never read 100%
-        // on a machine that was out of memory.
+        // all from this one ratio. Leaving the carveout out of Used while dividing by the nameplate capped
+        // the figure at 96% — it could never read 100% on a machine that was out of memory.
+        let exhausted = MemoryBuckets.fromPages(
+            installed: Self.sixteenGiB,
+            pages: VMPageCounts(free: 0, speculative: 0, wired: 155_882, compressed: 388_319,
+                                internalPages: 332_502, purgeable: 40, external: 0),
+            pageSize: Self.kernelPage)
+        #expect(exhausted.reserved > 644_595_712)     // the carveout is real in this case
+        #expect(exhausted.usagePercent == 100)
+
+        // The reported machine: 1,048,576 installed − 128,499 file-backed − 3,747 free = 916,330 pages.
         let b = Self.reported
-        #expect(abs(Double(b.used) / Double(b.installed) * 100 - 83.6051) < 0.001)   // what shipped
-        #expect(abs(b.usagePercent - 86.8887) < 0.001)                               // what is true
-        #expect(b.usagePercent > Double(b.used) / Double(b.installed) * 100)
+        #expect(abs(b.usagePercent - 87.3880) < 0.0001)
+        // The bar has no Reserved segment, so it still divides by the 1,008,949 pages the VM manages:
+        // App is 332,462 of them.
+        #expect(abs(b.appFraction - 0.329513) < 1e-6)
     }
 
     @Test("an unread machine yields zeroes instead of dividing by zero")
