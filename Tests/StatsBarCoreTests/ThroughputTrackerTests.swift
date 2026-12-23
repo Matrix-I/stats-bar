@@ -156,18 +156,72 @@ struct ThroughputTrackerTests {
         #expect(r.downloadTotal == 400_000)
     }
 
-    @Test("a counter that dips without the interface changing reports no traffic rather than trapping")
-    func rateGuardsAgainstBackwardCounters() {
-        // Distinct from the rebaseline path: here the counter is still above the baseline, so the
-        // rebaseline never fires and the rate's own >= guard is the only thing left — and what it is
-        // guarding against is a trap, since the delta it feeds is a plain UInt64 subtraction.
+    // The timer stops while the rate is not shown, so an interface can restart and pass the baseline
+    // again before the next read. Only the last sample shows that it did, and without it the total is
+    // the new counter less a baseline from before the restart: a believable, wrong number.
+    @Test("a restarted counter that has passed the baseline again still restarts the session")
+    func restartNoticedAgainstTheLastSample() {
         var t = ThroughputTracker()
         t.prime(with: Self.sample(rx: 1_000, tx: 1_000), atNanoseconds: 0)
         t.update(with: Self.sample(rx: 5_000, tx: 5_000), atNanoseconds: Self.second)
         let r = t.update(with: Self.sample(rx: 3_000, tx: 3_000), atNanoseconds: 2 * Self.second)
+        #expect(r.downloadTotal == 0)
+        #expect(r.uploadTotal == 0)
+        let next = t.update(with: Self.sample(rx: 3_400, tx: 3_100), atNanoseconds: 3 * Self.second)
+        #expect(next.downloadTotal == 400)
+        #expect(next.uploadTotal == 100)
+        #expect(next.downloadRate == 400)
+        #expect(next.uploadRate == 100)
+    }
+
+    @Test("either direction below its last sample restarts the session", arguments: [
+        (rx: UInt64(3_000), tx: UInt64(9_000)), (rx: UInt64(9_000), tx: UInt64(3_000))])
+    func oneDirectionBelowTheLastSample(rx: UInt64, tx: UInt64) {
+        var t = ThroughputTracker()
+        t.prime(with: Self.sample(rx: 1_000, tx: 1_000), atNanoseconds: 0)
+        t.update(with: Self.sample(rx: 5_000, tx: 5_000), atNanoseconds: Self.second)
+        let r = t.update(with: Self.sample(rx: rx, tx: tx), atNanoseconds: 2 * Self.second)
+        #expect(r.downloadTotal == 0)
+        #expect(r.uploadTotal == 0)
+    }
+
+    @Test("the last sample counts even when it came too soon to measure a rate from")
+    func restartNoticedAgainstAnUnmeasuredSample() {
+        var t = ThroughputTracker()
+        t.prime(with: Self.sample(rx: 0, tx: 0), atNanoseconds: 0)
+        t.update(with: Self.sample(rx: 1_000, tx: 0), atNanoseconds: Self.second)
+        t.update(with: Self.sample(rx: 5_000, tx: 0), atNanoseconds: Self.second + 20_000_000)
+        let r = t.update(with: Self.sample(rx: 3_000, tx: 0), atNanoseconds: 2 * Self.second)
+        #expect(r.downloadTotal == 0)
+    }
+
+    @Test("an interface that comes back with restarted counters restarts the session")
+    func restartNoticedAcrossADisconnection() {
+        var t = ThroughputTracker()
+        t.prime(with: Self.sample(rx: 1_000, tx: 0), atNanoseconds: 0)
+        t.update(with: Self.sample(rx: 5_000, tx: 0), atNanoseconds: Self.second)
+        t.update(with: nil, atNanoseconds: 2 * Self.second)
+        let r = t.update(with: Self.sample(rx: 3_000, tx: 0), atNanoseconds: 60 * Self.second)
+        #expect(r.downloadTotal == 0)
+        #expect(r.downloadRate == 0)
+    }
+
+    // The restarting tick has nothing to measure from, and the rate of the counters before it is not
+    // this one's.
+    @Test("the tick that restarts the session shows no rate", arguments: [
+        ("en0", UInt64(3_000)),     // below the last sample, above the baseline
+        ("en0", UInt64(400)),       // below the baseline
+        ("en7", UInt64(9_000))])    // another interface
+    func restartingTickHasNoRate(interface: String, bytes: UInt64) {
+        var t = ThroughputTracker()
+        t.prime(with: Self.sample(rx: 1_000, tx: 1_000), atNanoseconds: 0)
+        let before = t.update(with: Self.sample(rx: 5_000, tx: 5_000), atNanoseconds: Self.second)
+        #expect(before.downloadRate == 4_000)
+        #expect(before.uploadRate == 4_000)
+        let r = t.update(with: Self.sample(interface, rx: bytes, tx: bytes),
+                         atNanoseconds: 2 * Self.second)
         #expect(r.downloadRate == 0)
         #expect(r.uploadRate == 0)
-        #expect(r.downloadTotal == 2_000)   // still measured from the baseline of 1_000
     }
 
     @Test("totals keep counting past 4 GiB, and a restart after that still rebaselines")
