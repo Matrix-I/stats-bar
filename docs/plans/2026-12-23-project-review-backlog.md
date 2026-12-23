@@ -9,8 +9,8 @@ scripts.
 
 **Next up:** SB-33 (updates on Intel Macs), then the improvements SB-10 and SB-11.
 
-**State:** the review found 0 High, 8 Medium and 18 Low; work on them turned up 11
-more, all Low. Fixed: 25. Closed as not a defect: 1. Open: 11, of which 4 are not
+**State:** the review found 0 High, 8 Medium and 18 Low; work on them turned up 12
+more, all Low. Fixed: 28. Closed as not a defect: 1. Open: 9, of which 4 are not
 confirmed (SB-19, SB-29, SB-33, SB-34) and 4 are improvements (SB-10, SB-11, SB-15,
 SB-26).
 
@@ -39,8 +39,8 @@ in the source; **unconfirmed** = one link was not checked, and the item names it
 | 2 | Work and requests nobody asked for | Medium | S-M | 4 | 2 |
 | 3 | Updates and release | Medium | S-M | 6 | 4 |
 | 4 | Wrong or missing readings | Medium | S-M | 6 | 4 |
-| 5 | Interface | Low | S-M | 5 | 4 |
-| 6 | Docs, scripts and structure | Low | S-M | 7 | 4 |
+| 5 | Interface | Low | S-M | 5 | 5 |
+| 6 | Docs, scripts and structure | Low | S-M | 8 | 6 |
 
 ## Decisions
 
@@ -165,9 +165,9 @@ in the source; **unconfirmed** = one link was not checked, and the item names it
   #34: a line gives the reason, with a button to the settings for an approval.
 - [x] **SB-23** (Low, S, run) — `cocobat.py --ios` ended in a traceback when the
   phone was locked. Fixed in #26.
-- [ ] **SB-37** (Low, S, run) — "Lost the connection to the fan helper." stays under
-  the fan control after the helper is ready again, until another mode is chosen. Fix:
-  clear it when the helper answers.
+- [x] **SB-37** (Low, S, run) — "Lost the connection to the fan helper." stayed under
+  the fan control after the helper was ready again. Fixed in #40: it goes when the
+  popover closes and the helper answers.
 
 ## 6. Docs, scripts and structure
 
@@ -185,12 +185,13 @@ in the source; **unconfirmed** = one link was not checked, and the item names it
   Fixed in #28.
 - [x] **SB-31** (Low, S, run) — Two log lines used variable text as the format
   string. Fixed in #21.
-- [ ] **SB-35** (Low, S, run) — `cocobat.py --ios` still ends in a traceback when
-  `idevicediagnostics` succeeds with cut off or invalid output (`cocobat.py:216`). Fix:
-  catch it and show the same message as for a locked phone.
-- [ ] **SB-36** (Low, S, code) — `screeninfo.swift` prints a height cap the app no
-  longer uses (0.8 of the first screen instead of 0.9 of the popover's). Fix: correct or
-  delete the tool.
+- [x] **SB-35** (Low, S, run) — `cocobat.py --ios` ended in a traceback when
+  `idevicediagnostics` succeeded with cut off or invalid output. Fixed in #38.
+- [ ] **SB-38** (Low, S, run) — `cocobat.py --ios` ends in a traceback when a readable
+  reply holds a value of the wrong type, for example a capacity sent as text. Not seen
+  from a real phone. Fix: treat such a value as missing.
+- [x] **SB-36** (Low, S, run) — `screeninfo.swift` printed a height cap the app no
+  longer used. Fixed in #39: 0.9 of each screen.
 
 ## Ideas, not scheduled
 
@@ -230,6 +231,9 @@ in the source; **unconfirmed** = one link was not checked, and the item names it
 | 2026-12-23 | SB-21 | #35 |
 | 2026-12-23 | SB-32 | #36 |
 | 2026-12-23 | SB-30 | closed, not a defect |
+| 2026-12-23 | SB-35 | #38 |
+| 2026-12-23 | SB-36 | #39 |
+| 2026-12-23 | SB-37 | #40 |
 
 The first eight were checked together on the merged tree: 410 unit tests, 72 release
 script tests, a build without warnings, and probes of the real readers and fan logic with
@@ -238,4 +242,5 @@ stand-ins for the network, `adb` and the SMC. No app, helper or fan was driven.
 SB-04 to SB-31 were checked again on the merged tree at f530b8e: 460 unit tests, 72
 release script tests, a build without warnings, and 14 acceptance criteria with the
 same kind of stand-ins. SB-32 was checked on top of them: 465 unit tests and the fan
-probes. No app, installed helper or fan was driven.
+probes. SB-35 to SB-37 were checked at 3a1563b: 469 unit tests and 5 acceptance
+criteria. No app, installed helper or fan was driven.
