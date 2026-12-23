@@ -60,6 +60,11 @@ struct ControlCenterView: View {
     @AppStorage("showNetworkItem")   private var showNetwork = true
     @AppStorage("showBluetoothItem") private var showBluetooth = true
 
+    /// What the login switch was last asked for, to tell a request that failed from a switch that is
+    /// simply off. The status itself is not held here: every redraw reads it afresh, so a change made
+    /// in System Settings shows without anything to keep in step.
+    @State private var loginRequest: Bool?
+
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             Text("StatsBar")
@@ -84,10 +89,7 @@ struct ControlCenterView: View {
             menuBarToggles
 
             SectionCaption("GENERAL")
-            switchRow("Launch at login", isOn: Binding(
-                get: { LoginItem.isEnabled },
-                set: { LoginItem.setEnabled($0) }
-            ))
+            launchAtLogin
 
             switchRow("Automatically check for updates", isOn: Binding(
                 get: { updater.automaticallyChecks },
@@ -193,6 +195,31 @@ struct ControlCenterView: View {
         }
     }
 
+    /// The login switch and, when it has one to give, the reason it is not doing what it was asked.
+    private var launchAtLogin: some View {
+        let state = LoginItem.state
+        // Tighter than the section's spacing, so the line reads as this switch's and not the next one's.
+        return VStack(alignment: .leading, spacing: 4) {
+            switchRow("Launch at login", isOn: Binding(
+                get: { state.isEnabled },
+                set: {
+                    loginRequest = $0
+                    LoginItem.setEnabled($0)
+                }
+            ))
+            switch LoginItemNotice(requested: loginRequest, isEnabled: state.isEnabled,
+                                   needsApproval: state.needsApproval) {
+            case .needsApproval:
+                Text("Needs your approval in Login Items.").font(.caption2).foregroundStyle(.orange)
+                Button("Open Login Items…") { LoginItem.openSystemSettings() }.controlSize(.small)
+            case .failed:
+                Text("Couldn’t change Launch at login.").font(.caption2).foregroundStyle(.orange)
+            case nil:
+                EmptyView()
+            }
+        }
+    }
+
     /// A settings row: label on the left, switch pushed to the right edge (Spacer between), so a
     /// column of switches aligns down the right regardless of label width — matching the overview
     /// rows, whose values are right-aligned the same way. Used for both settings sections.
@@ -274,6 +301,8 @@ struct ControlCenterView: View {
     /// this is what keeps its device count current in the overview.
     private func setPanelOpen(_ open: Bool) {
         readers.forEach { $0.setHubOpen(open) }
+        // A failure belongs to the visit it happened in; this view outlives the popover closing.
+        if !open { loginRequest = nil }
     }
 }
 
