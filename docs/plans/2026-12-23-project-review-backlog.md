@@ -7,12 +7,15 @@ reopened the code for each finding to disprove it. Ten candidates were dropped.
 Nothing was run against the fan helper, the SMC, the network or the release
 scripts.
 
-**Next up:** SB-06 (fan mode changes in quick succession), then SB-04 (SIGPIPE).
+**Next up:** SB-33 (updates on Intel Macs), then the improvements SB-10 and SB-11.
 
-**State:** the review found 0 High, 8 Medium and 18 Low. All 8 Medium are fixed
-(#10 to #17). Work on them turned up 5 more, SB-27 to SB-31. Open: 23 Low.
+**State:** the review found 0 High, 8 Medium and 18 Low; work on them turned up 11
+more, all Low. Fixed: 25. Closed as not a defect: 1. Open: 11, of which 4 are not
+confirmed (SB-19, SB-29, SB-33, SB-34) and 4 are improvements (SB-10, SB-11, SB-15,
+SB-26).
 
-Line numbers refer to af623ab, and to 50afb95 for SB-27 to SB-31.
+Line numbers refer to af623ab, to 50afb95 for SB-27 to SB-31, and to f530b8e from
+SB-32 on.
 
 ## How to use
 
@@ -32,12 +35,12 @@ in the source; **unconfirmed** = one link was not checked, and the item names it
 
 | # | Group | Worst | Effort | Items | Done |
 | --- | --- | --- | --- | --- | --- |
-| 1 | Fan helper: root and fan safety | Medium | S-M | 7 | 3 |
+| 1 | Fan helper: root and fan safety | Medium | S-M | 9 | 8 |
 | 2 | Work and requests nobody asked for | Medium | S-M | 4 | 2 |
-| 3 | Updates and release | Medium | S-M | 5 | 2 |
-| 4 | Wrong or missing readings | Medium | S-M | 6 | 1 |
-| 5 | Interface | Low | S-M | 4 | 0 |
-| 6 | Docs, scripts and structure | Low | S-M | 5 | 0 |
+| 3 | Updates and release | Medium | S-M | 6 | 4 |
+| 4 | Wrong or missing readings | Medium | S-M | 6 | 4 |
+| 5 | Interface | Low | S-M | 5 | 4 |
+| 6 | Docs, scripts and structure | Low | S-M | 7 | 4 |
 
 ## Decisions
 
@@ -63,30 +66,21 @@ in the source; **unconfirmed** = one link was not checked, and the item names it
   helper retries until every fan is back, and the app says so meanwhile.
 - [x] **SB-03** (Medium, M, code) — Manual had no temperature limit, so a fan set to
   its minimum and forgotten stayed there under full load. Fixed in #17, see D1.
-- [ ] **SB-04** (Low, S, run for the signal, code for the helper) — The helper dies
-  if the app is gone when it replies. Nothing ignores SIGPIPE and the accepted
-  socket has no `SO_NOSIGPIPE` (`Helper/main.swift:87-90, 152-176`); a write to a
-  closed local socket ended a test process with signal 13. launchd restarts the
-  helper and startup restores Auto, so the effect is a short time with the fans
-  still overridden. Fix: `signal(SIGPIPE, SIG_IGN)`, and set a send timeout so that
-  a client that stops reading cannot block the queue the watchdog runs on.
-- [ ] **SB-05** (Low, S, code) — The watchdog uses the wall clock.
-  `Date().timeIntervalSince(lastSeen)` (`Helper/main.swift:52, 82, 185`) grows too
-  slowly when the clock is set back, so a hung app can hold the fans longer than
-  10 s. Fix: `DispatchTime.now().uptimeNanoseconds`.
-- [ ] **SB-06** (Low, S, code) — Clicking Auto while a command is on its way can be
-  lost. `setMode` compares with the last confirmed mode
-  (`Sources/Reader/FanController.swift:73`), so Auto is ignored while Max is
-  pending. While Manual is being sent to two fans, Auto lands between the two `set`
-  commands, and the control ends in Manual with fan 0 on Auto (`:129-143, 178-188`).
-  A late answer to Manual can also replace a Max chosen after it. Fix: keep the
-  requested mode, and drop replies that belong to an older request.
-- [ ] **SB-07** (Low, S, code) — After a helper restart, the first popover open
-  offers "Reinstall fan helper…" for a healthy helper. The app's old socket fails
-  once and is closed, but the command is not sent again
-  (`FanController.swift:214-231`; `Sources/View/BatteryDetailView.swift:704-706`).
-  Reinstalling asks for an administrator password that is not needed. Fix: reconnect
-  and retry `version` once when the socket was already open.
+- [x] **SB-04** (Low, S, run) — The helper died if the app was gone when it replied,
+  and a client that never read could block it. Fixed in #22.
+- [x] **SB-05** (Low, S, run) — The watchdog used the wall clock. Fixed in #23 with
+  the system uptime.
+- [x] **SB-06** (Low, S, run) — A fan mode chosen while another was under way could
+  be lost. Fixed in #31: the mode chosen last wins.
+- [x] **SB-07** (Low, S, run) — After a helper restart the popover offered to
+  reinstall a healthy helper. Fixed in #32: the app connects again and asks once more.
+- [x] **SB-32** (Low, S, run) — Manual could stay on screen with only one fan set, when
+  a slider was moved right after the helper had gone back to Auto. Fixed in #36: every
+  fan is sent each time.
+- [ ] **SB-34** (Low, S, unconfirmed) — Manual may set only some of the fans:
+  `readFans` stops at the first fan it cannot read (`Sources/Reader/SMC.swift:222`), and
+  Manual is sent for the fans in that list. *Unconfirmed*: whether such a read fails on
+  a real Mac. Fix: do not offer Manual while a fan is missing.
 
 ## 2. Work and requests nobody asked for
 
@@ -118,37 +112,30 @@ in the source; **unconfirmed** = one link was not checked, and the item names it
   before `update_appcast.sh` uses the signing tools.
 - [x] **SB-13** (Medium, S, code) — A background update check opened a window in the
   middle of the screen every 6 h. Fixed in #11, see D2.
-- [ ] **SB-14** (Low, S, code) — `build_app.sh:126-127` still says 2.15.0 although
-  v2.15.0 is released and three fixes were merged after it (327b3fe, f3985a1,
-  af623ab). Step 5 of "Cutting a release" was missed. A local build cannot be told
-  from the release, and Sparkle will not offer it the real 2.15.0. Fix: open the
-  `-SNAPSHOT` PR, and consider a CI warning when the version equals the newest
-  appcast item.
+- [x] **SB-14** (Low, S, code) — The build still said 2.15.0 after that release.
+  Fixed in #25: 2.16.0-SNAPSHOT.
 - [ ] **SB-15** (Low, M, code, **needs decision** D4) — The app is signed without the
   hardened runtime (`build_app.sh:206-208`). Another process of the same user can
   load a library into it and use its Location and Bluetooth grants, or its access to
   the fan helper. Fix: see D4.
-- [ ] **SB-30** (Low, S, unconfirmed) — An error in a background update check may
-  still open the window: `showUpdaterError` does not look at who started the check
-  (`Sources/Support/UpdateUserDriver.swift:356-363`). *Unconfirmed*: whether Sparkle
-  calls it for scheduled checks. Fix: answer quietly unless the user started it.
+- [x] **SB-30** (Low, S, code) — Closed, not a defect: Sparkle 2.9.4 calls
+  `showUpdaterError` only once an update was shown (`SPUScheduledUpdateDriver.m:104`),
+  so an error in a background check does not reach it.
+- [ ] **SB-33** (Low, S, unconfirmed) — An Intel Mac with a self-built copy may be
+  offered releases that cannot start there: they are for Apple silicon only, and
+  `appcast.xml` does not say so. *Unconfirmed*: no Intel Mac was available. Fix: write
+  the hardware requirement into the feed, if the Sparkle version in use reads it.
 
 ## 4. Wrong or missing readings
 
 - [x] **SB-16** (Medium, M, run) — The network counters wrap at 4 GiB, which set the
   session totals back. Confirmed by a run: one interface had passed 8 GiB and the app
   read about 4. Fixed in #10: the counters come from `IFMIB_IFDATA`.
-- [ ] **SB-17** (Low, S, code) — The public IP can be wrong. `PublicIP.swift:43-48`
-  ignores the HTTP status, so the body of an error page is shown as the address; the
-  country has a check (`:64`), the addresses do not. Fix: require status 200 and a
-  valid address. The other half, an old address after a change of network, went with
-  #16.
-- [ ] **SB-18** (Low, S, unconfirmed) — A chip with only Super and Performance cores
-  would show them as Performance and Efficiency: two levels always get those names
-  (`Sources/Reader/CPUReader.swift:68-79`). The system publishes the names; on this
-  M6 `hw.perflevel0.name` is "Super" and `hw.perflevel2.name` is "Efficiency".
-  *Unconfirmed*: no two-level Mac with Super cores was available. Fix: map by
-  `hw.perflevelN.name`, and fall back to the position.
+- [x] **SB-17** (Low, S, run) — The text of an error page could be shown as the
+  public IP. Fixed in #24; the other half, an old address after a change of network,
+  went with #16.
+- [x] **SB-18** (Low, S, code) — Core clusters were named by position. Fixed in #30:
+  the system's names are used. Not checked on a chip with Super and one other cluster.
 - [ ] **SB-19** (Low, S, unconfirmed) — With several displays, a click on the menu
   bar of another display may open the wrong popover. The cursor position is
   converted through the window of one display
@@ -156,62 +143,37 @@ in the source; **unconfirmed** = one link was not checked, and the item names it
   clamped to the first or last segment (`Sources/Core/MenuBarLayout.swift:34-42`).
   Check by hand with two displays. Fix: take the window from the click event, or
   open the hub when the position is outside the button.
-- [ ] **SB-28** (Low, S, code) — The session total can be wrong after an interface
-  restarts its counters while nothing is polled. A restart is noticed only when a
-  counter is below its baseline (`Sources/Core/ThroughputTracker.swift:80-84`); one
-  that has already passed it again is not. Fix: compare with the last sample too.
+  Not reproduced on 2026-12-23 with one display. Needed: on two displays, compare the
+  cursor position with the frames of the button's window and of the event's window.
+- [x] **SB-28** (Low, S, run) — The session total could be wrong after an interface
+  restarted its counters while nothing was polled. Fixed in #33.
 - [ ] **SB-29** (Low, S, unconfirmed) — A detail popover opened from the hub may
   refresh too slowly. Except for the network reader, the hub's reports go to
   `setPanelOpen` (`Sources/Reader/MetricReader.swift:27`), so a "closed" from the hub
   that arrives after the popover's "open" would switch it off. *Unconfirmed*: the
   order of the two reports. Fix: keep the two states apart, as `NetworkReader` does.
+  A probe on 2026-12-23 points to no defect, but could not make a popover the key
+  window. To settle it: open the hub, click CPU, and see if the processes keep updating.
 
 ## 5. Interface
 
-- [ ] **SB-20** (Low, S, code) — "Play a sound with alerts" has no effect on normal
-  notifications: they always use the default sound
-  (`Sources/Support/TemperatureAlerter.swift:103`), and only the fallback window
-  reads the switch (`:57-62`). A user who turns it off still hears the alert
-  (`Sources/View/BatteryDetailView.swift:541-543`). Fix: set `content.sound` from
-  the switch.
-- [ ] **SB-21** (Low, M, code) — VoiceOver misses much of the interface.
-  `Sources/View` has no accessibility label or value: the "show more" button is an
-  icon only (`BatteryDetailView.swift:613-633`), and the fan slider (`:748-770`), the
-  rings, bars and history chart (`Sources/View/Components.swift:6, 61, 234`) have no
-  name or value. The menu-bar label says "charging" whenever the Mac is plugged in,
-  also when it is full or on hold (`StatsBarApp.swift:501`). Fix: labels and values
-  in the shared components, and use the real charging state.
-- [ ] **SB-22** (Low, S, code) — "Launch at login" fails without a word. An error, or
-  a login item that needs approval, is only logged and the switch jumps back
-  (`Sources/Support/LoginItem.swift:15-33`, `ControlCenterView.swift:84-85`). Fix:
-  for `.requiresApproval`, show one line and a button to the Login Items settings.
-- [ ] **SB-23** (Low, S, run) — `cocobat.py --ios` ends in a Python traceback when the
-  phone is locked. `run()` returns empty bytes instead of raising, so the "unlock the
-  device" message is never reached and `plistlib.loads(b"")` raises
-  `InvalidFileException` (`cocobat.py:38-44, 212-221`; reproduced with stub
-  tools). Fix: check for empty output.
+- [x] **SB-20** (Low, S, run) — "Play a sound with alerts" had no effect on normal
+  notifications. Fixed in #20.
+- [x] **SB-21** (Low, M, run) — VoiceOver missed much of the interface, and the
+  menu-bar label said "charging" whenever the Mac was plugged in. Fixed in #35.
+- [x] **SB-22** (Low, S, code) — "Launch at login" failed without a word. Fixed in
+  #34: a line gives the reason, with a button to the settings for an approval.
+- [x] **SB-23** (Low, S, run) — `cocobat.py --ios` ended in a traceback when the
+  phone was locked. Fixed in #26.
+- [ ] **SB-37** (Low, S, run) — "Lost the connection to the fan helper." stays under
+  the fan control after the helper is ready again, until another mode is chosen. Fix:
+  clear it when the helper answers.
 
 ## 6. Docs, scripts and structure
 
-- [ ] **SB-24** (Low, S, code) — README is behind the code:
-  - It says no part needs root (`README.md:4`) and does not explain the optional fan
-    helper: that it runs as root, asks for a password, and how to remove it. Moving
-    the app to the Trash leaves the helper running as root; only "Remove fan
-    helper…" removes it.
-  - It does not name the outside services: ipify, ipinfo and a ping to 1.1.1.1.
-    `NetworkReader.swift:7` calls the public IP "the sole outbound call".
-  - It says Android has no temperature (`:87`); the app shows it
-    (`Sources/View/AndroidDeviceSection.swift:81-83`).
-  - It says the tests cover one line in eight (`:157`); today it is 2,518 of 12,226,
-    about one in five, as `CLAUDE.md` says.
-  - The `update_appcast.sh` row (`:24`) describes the old keychain flow.
-  - Releases are built for the runner's own architecture (`build_app.sh:35`,
-    `release.yml:39`), so probably for Apple silicon only; README does not say so.
-    *Unconfirmed*: no released DMG was opened.
-- [ ] **SB-25** (Low, S, code) — Stale comments: `Sources/Model/MemoryInfo.swift:10`
-  says the number comes from `ps rss`; `Sources/View/AppKitBridges.swift:43` and
-  `screeninfo.swift:25` say 80% of the screen, but the app uses 0.9
-  (`BatteryDetailView.swift:80`).
+- [x] **SB-24** (Low, S, code) — README was behind the code. Fixed in #29, with the
+  fan helper and the outside services described.
+- [x] **SB-25** (Low, S, code) — Stale comments. Fixed in #27.
 - [ ] **SB-26** (Low, M, code) — Logic that no test reaches, against the rule in
   `CLAUDE.md`: the parsers for `dumpsys` output
   (`AndroidDeviceReader.swift:306-389`) and the frequency average
@@ -219,12 +181,16 @@ in the source; **unconfirmed** = one link was not checked, and the item names it
   twice (`CPUFrequency.swift:70-84`, `GPUPowerMeter.swift:56-67`). Fix: move the
   parsers and the average to `Sources/Core`. The fan helper's state handling moved
   there with #13.
-- [ ] **SB-27** (Low, S, code) — `scripts/release/test.sh:18` does not check
-  `mktemp -d`, and the script runs without `set -e`. If it fails, `WORK` is empty and
-  the fixtures go to paths at `/`. Fix: stop when it fails.
-- [ ] **SB-31** (Low, S, code) — Two log lines use variable text as the format string
-  (`Sources/Support/LoginItem.swift:31`, `Sources/Support/Updater.swift:43`), so a
-  `%` in it garbles the message. Fix: `NSLog("%@", ...)`.
+- [x] **SB-27** (Low, S, code) — The release script tests did not check `mktemp -d`.
+  Fixed in #28.
+- [x] **SB-31** (Low, S, run) — Two log lines used variable text as the format
+  string. Fixed in #21.
+- [ ] **SB-35** (Low, S, run) — `cocobat.py --ios` still ends in a traceback when
+  `idevicediagnostics` succeeds with cut off or invalid output (`cocobat.py:216`). Fix:
+  catch it and show the same message as for a locked phone.
+- [ ] **SB-36** (Low, S, code) — `screeninfo.swift` prints a height cap the app no
+  longer uses (0.8 of the first screen instead of 0.9 of the popover's). Fix: correct or
+  delete the tool.
 
 ## Ideas, not scheduled
 
@@ -246,7 +212,30 @@ in the source; **unconfirmed** = one link was not checked, and the item names it
 | 2026-12-23 | SB-01 | #15 |
 | 2026-12-23 | SB-08 | #16 |
 | 2026-12-23 | SB-03 | #17 |
+| 2026-12-23 | SB-20 | #20 |
+| 2026-12-23 | SB-31 | #21 |
+| 2026-12-23 | SB-04 | #22 |
+| 2026-12-23 | SB-05 | #23 |
+| 2026-12-23 | SB-17 | #24 |
+| 2026-12-23 | SB-14 | #25 |
+| 2026-12-23 | SB-23 | #26 |
+| 2026-12-23 | SB-25 | #27 |
+| 2026-12-23 | SB-27 | #28 |
+| 2026-12-23 | SB-24 | #29 |
+| 2026-12-23 | SB-18 | #30 |
+| 2026-12-23 | SB-06 | #31 |
+| 2026-12-23 | SB-07 | #32 |
+| 2026-12-23 | SB-28 | #33 |
+| 2026-12-23 | SB-22 | #34 |
+| 2026-12-23 | SB-21 | #35 |
+| 2026-12-23 | SB-32 | #36 |
+| 2026-12-23 | SB-30 | closed, not a defect |
 
-All eight were checked together on the merged tree: 410 unit tests, 72 release script
-tests, a build without warnings, and probes of the real readers and fan logic with
+The first eight were checked together on the merged tree: 410 unit tests, 72 release
+script tests, a build without warnings, and probes of the real readers and fan logic with
 stand-ins for the network, `adb` and the SMC. No app, helper or fan was driven.
+
+SB-04 to SB-31 were checked again on the merged tree at f530b8e: 460 unit tests, 72
+release script tests, a build without warnings, and 14 acceptance criteria with the
+same kind of stand-ins. SB-32 was checked on top of them: 465 unit tests and the fan
+probes. No app, installed helper or fan was driven.
