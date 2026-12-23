@@ -10,6 +10,10 @@
 // until a ping says that it worked. The app also asks once after wake and when the popover opens, since
 // the refusal may have happened while it was not listening. FanPingAnswer decides what each answer means.
 //
+// One thing the helper cannot see is a user who set the fans low and forgot them, because this class
+// keeps the pings going. So Manual ends here when macOS reports that the Mac is too hot (FanHeatLimit).
+// This class exists for as long as the app runs, whichever menu bar items and popovers are open.
+//
 // Socket I/O happens on a serial background queue (HelperConnection below). Commands are a few bytes
 // each way to a local process, but a blocked read on the main thread would freeze the menu bar, and a
 // helper that has just been booted out by an update is exactly the case where a read would block.
@@ -19,7 +23,7 @@ import Foundation
 
 @MainActor
 final class FanController: ObservableObject {
-    enum Mode: Equatable { case auto, max, manual }
+    typealias Mode = FanMode
 
     enum HelperState: Equatable {
         case unknown
@@ -43,10 +47,11 @@ final class FanController: ObservableObject {
     private var pingTimer: Timer?
     /// The control shows Auto but the helper has not managed to return every fan yet.
     private var isAwaitingAuto = false
-    /// Commands for Max or Manual whose outcome is still open; `mode` changes only when it is known.
-    private var pendingApplies = 0
+    /// Max or Manual whose commands are not all answered yet; `mode` changes only when they are.
+    private var underWay: [Mode] = []
     private var sleepObserver: NSObjectProtocol?
     private var wakeObserver: NSObjectProtocol?
+    private var thermalObserver: NSObjectProtocol?
 
     init() {
         // The helper restores Auto before the Mac sleeps; this just makes the control agree on wake
@@ -60,11 +65,20 @@ final class FanController: ObservableObject {
             forName: NSWorkspace.didWakeNotification, object: nil, queue: .main
         ) { [weak self] _ in
             MainActor.assumeIsolated {
+                // A change while asleep may never be announced.
+                self?.readThermalState()
                 // Not ready means fan control was never used since launch, so nothing is outstanding here.
                 guard let self, self.helper == .ready else { return }
                 self.checkAuto()
             }
         }
+        thermalObserver = NotificationCenter.default.addObserver(
+            forName: ProcessInfo.thermalStateDidChangeNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.readThermalState() }
+        }
+        // macOS announces changes only to a process that has read the state once.
+        readThermalState()
     }
 
     /// Re-derives the helper state. Called when the popover opens; cheap enough to do every time.
@@ -97,6 +111,7 @@ final class FanController: ObservableObject {
         case .max:
             apply([.max], as: .max)
         case .manual:
+            guard mayUseManual() else { return }
             // Each fan starts at its last chosen speed, or where it is spinning right now — so the
             // switch to Manual is silent rather than a lurch to some default.
             let commands = fans.map { fan -> FanCommand in
@@ -111,7 +126,7 @@ final class FanController: ObservableObject {
     /// The slider moved. Sent only on release (the view decides when), so a drag is one command.
     func setTarget(fan: Int, rpm: Double) {
         manualTargets[fan] = rpm
-        guard mode == .manual else { return }
+        guard mode == .manual, mayUseManual() else { return }
         apply([.set(fan: fan, rpm: rpm)], as: .manual)
     }
 
@@ -145,23 +160,49 @@ final class FanController: ObservableObject {
         }
     }
 
-    private func apply(_ commands: [FanCommand], as newMode: Mode) {
-        pendingApplies += 1
+    /// `note` is shown under the control when the commands have been carried out.
+    private func apply(_ commands: [FanCommand], as newMode: Mode, note: String? = nil) {
+        underWay.append(newMode)
         sendAll(commands) { [weak self] failure in
             guard let self else { return }
-            self.pendingApplies -= 1
+            if let index = self.underWay.firstIndex(of: newMode) { self.underWay.remove(at: index) }
             if let failure {
                 self.fell(back: failure)
                 // A failed command already made the helper restore Auto; this just tells it so if the
                 // failure was on our side of the socket.
                 self.returnToAuto()
-            } else {
+            } else if self.passesHeatLimit(.applied(newMode)) {
                 self.mode = newMode
-                self.message = nil
+                self.message = note
                 self.isAwaitingAuto = false
                 self.startPinging()
             }
         }
+    }
+
+    private func readThermalState() {
+        _ = passesHeatLimit(.stateRead)
+    }
+
+    private func mayUseManual() -> Bool { passesHeatLimit(.wanted(.manual)) }
+
+    /// Carries out what the heat limit asks for; false when the caller must not go on.
+    private func passesHeatLimit(_ event: FanHeatLimit.Event) -> Bool {
+        let tooHot = FanHeatLimit.isTooHot(ProcessInfo.processInfo.thermalState)
+        switch FanHeatLimit.decide(event, shown: mode, underWay: underWay, tooHot: tooHot) {
+        case .goOn:
+            return true
+        case .refuse:
+            message = FanProtocol.replacingReason(of: message, with: FanHeatLimit.reason)
+        case .returnToAuto:
+            fell(back: FanHeatLimit.reason)
+            returnToAuto()
+        case .returnToMax:
+            apply([.max], as: .max, note: FanHeatLimit.reason)
+        case .leaveToMax:
+            break
+        }
+        return false
     }
 
     /// The control goes to Auto, with an optional reason shown under it.
@@ -179,7 +220,7 @@ final class FanController: ObservableObject {
             guard let self, self.mode == .auto else { return }
             switch result {
             case .success(.ok): self.fell(back: FanProtocol.withoutReturnNote(self.message))
-            case let .success(.error(reason)): self.awaitAuto(reason)
+            case let .success(.error(reason)): self.awaitAuto(FanProtocol.adding(note: reason, to: self.message))
             case let .success(other): self.message = "Unexpected reply: \(other.line)"
             // A lost connection makes the helper restore Auto by itself. Whatever failed before this
             // says more than that does, so it keeps the line.
@@ -189,8 +230,8 @@ final class FanController: ObservableObject {
     }
 
     /// A fan has not gone back yet. The pings go on, so that the message leaves when the fan does.
-    private func awaitAuto(_ reason: String) {
-        fell(back: reason)
+    private func awaitAuto(_ text: String) {
+        fell(back: text)
         isAwaitingAuto = true
         startPinging()
     }
@@ -204,7 +245,11 @@ final class FanController: ObservableObject {
     private func startPinging() {
         guard pingTimer == nil else { return }
         pingTimer = Timer.scheduledTimer(withTimeInterval: FanControlTiming.pingInterval, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated { self?.ping() }
+            MainActor.assumeIsolated {
+                // Not only on the notification: this timer is what would keep a forgotten Manual alive.
+                self?.readThermalState()
+                self?.ping()
+            }
         }
     }
 
@@ -214,7 +259,7 @@ final class FanController: ObservableObject {
             switch FanPingAnswer.decide(answer, control: self.control, message: self.message) {
             case .nothing: break
             case let .fellBack(reason): self.fell(back: reason)
-            case let .stillReturning(reason): self.awaitAuto(reason)
+            case let .stillReturning(text): self.awaitAuto(text)
             case .sendAuto: self.returnToAuto()
             }
         }
@@ -222,7 +267,7 @@ final class FanController: ObservableObject {
 
     private var control: FanPingAnswer.Control {
         if mode != .auto { return .overriding }
-        if pendingApplies > 0 { return .applying }
+        if !underWay.isEmpty { return .applying }
         return isAwaitingAuto ? .awaitingAuto : .auto
     }
 

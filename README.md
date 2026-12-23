@@ -67,6 +67,8 @@ Six further menu-bar items are optional, each with its own popover:
 - **Battery** — charge, macOS's own Maximum Capacity, cycle count against the pack's rated life,
   temperature, voltage, live charge/discharge power off the SMC power rails, and time remaining. Live fan
   speeds are pinned above it, each shown against its own floor and ceiling rather than as a bare RPM.
+  With the optional fan helper they can also be set, to Max or by hand; the manual setting ends by itself
+  when macOS reports serious or critical thermal pressure.
 - **CPU** — per-logical-core usage with that core's die temperature, frequency, thermal pressure, Low Power
   Mode, load average divided by core count, and the top processes (right-click one to quit it).
 - **GPU** — device, render and tiler utilisation as three rings over a usage-history chart, plus the

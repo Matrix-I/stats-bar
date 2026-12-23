@@ -19,7 +19,8 @@ Out of scope: temperature → RPM curves, per-fan modes, remembering a manual se
   - **Max** drives every fan to its own ceiling, `F<n>Mx` (5,779 and 6,241 rpm on the M1 Pro this was
     designed on — the two differ, which is why "max" is per fan and not a single number).
   - **Manual** adds a slider to each `FanRow`, ranging over that fan's own `F<n>Mn…F<n>Mx`. A command is
-    sent when the slider is released, not on every drag tick.
+    sent when the slider is released, not on every drag tick. Manual ends when the Mac gets too hot, and
+    cannot be chosen until it has cooled down (see "Heat limit").
 - The existing rows (actual RPM, range bar, percentage, `→ target` while ramping) are unchanged and keep
   reading live values, so the user sees the fan converge on what they asked for.
 - Until the helper is installed the segmented control is replaced by an **"Enable fan control…"**
@@ -118,6 +119,19 @@ The helper returns all fans to Auto when any of these happens:
 - the helper receives `SIGTERM` (uninstall, `launchctl bootout`, shutdown).
 
 The app additionally sends `auto` on `applicationWillTerminate`, but nothing depends on it.
+
+## Heat limit
+
+A fan set to its minimum and forgotten would stay slow under full load: the app is alive, so its pings
+keep the watchdog quiet. The app therefore ends Manual when `ProcessInfo.thermalState` is serious or
+critical, and says so under the control.
+
+- Max is not limited. It is the strongest cooling, and going back to Auto would make a hot Mac hotter.
+- Choosing Manual or moving a slider while the Mac is that hot is refused for the same reason, and so is
+  a Manual whose commands are answered only once the Mac is that hot.
+- The control stays on Auto once the Mac has cooled down; the user chooses Manual again.
+- The state is read on `thermalStateDidChangeNotification`, after wake and with every `ping`. The app
+  decides (`Sources/Core/FanHeatLimit.swift`); the helper and the protocol know nothing of it.
 
 ## Testing and verification
 
