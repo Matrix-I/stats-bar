@@ -33,7 +33,7 @@ struct ControlCenterView: View {
     @ObservedObject var displays: DisplayReader
 
     /// Sparkle updater — backs the "Check for updates" button and the automatic-check toggle.
-    let updater: Updater
+    @ObservedObject var updater: Updater
 
     /// Opens a metric's own detail popover; supplied by AppDelegate.
     let openDetail: (StatMetric) -> Void
@@ -72,6 +72,10 @@ struct ControlCenterView: View {
                         .foregroundStyle(.secondary)
                 }
 
+            if let update = updater.announced {
+                updateRow(update)
+            }
+
             overview
 
             DisplaySection(displays: displays.displays)
@@ -94,6 +98,7 @@ struct ControlCenterView: View {
                 Text("Check for updates…").font(.system(size: 13))
             }
             .buttonStyle(.link)
+            .disabled(!updater.canCheckForUpdates)
 
             Divider()
 
@@ -108,6 +113,27 @@ struct ControlCenterView: View {
         .frame(width: 300)
         .fixedSize(horizontal: false, vertical: true)
         .background(WindowVisibilityReporter(onChange: setPanelOpen))
+    }
+
+    // MARK: Update
+
+    /// The only sign a scheduled check leaves besides the dot on the hub's glyph. Clicking runs a
+    /// user check, which is what opens the update window.
+    private func updateRow(_ update: AnnouncedUpdate) -> some View {
+        Button(action: checkForUpdates) {
+            HStack(spacing: 10) {
+                Image(systemName: "arrow.down.circle.fill").font(.system(size: 14)).frame(width: 20)
+                Text(update.isCritical ? "Critical update \(update.version)" : "Update \(update.version) available")
+                    .fontWeight(.semibold)
+                Spacer(minLength: 8)
+                Image(systemName: "chevron.right").font(.system(size: 10, weight: .semibold))
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .font(.system(size: 13))
+        .foregroundStyle(update.isCritical ? Color.red : Color.accentColor)
+        .disabled(!updater.canCheckForUpdates)
     }
 
     // MARK: Overview

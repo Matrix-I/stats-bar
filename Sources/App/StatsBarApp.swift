@@ -21,6 +21,7 @@
 
 import SwiftUI
 import AppKit
+import Combine
 
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
@@ -41,6 +42,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     // popover's Fans section rather than as a menu-bar item of its own.
     private let fanController = FanController()
     private let updater = Updater()
+    private var announcedUpdateObserver: AnyCancellable?
 
     /// One clickable segment inside the unified menu-bar status item. Hosts a single glyph image
     /// centered inside its hit target, draws a subtle selection pill while its popover is open,
@@ -126,7 +128,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
 
     /// The toggleable metrics, keyed by StatMetric. Built in applicationDidFinishLaunching, then
     /// driven uniformly (toggle / presentDetail / refreshLabels) instead of one ivar + one @objc
-    /// selector each. The Control Center is kept separate — it's never hidden and its glyph is static.
+    /// selector each. The Control Center is kept separate — it's never hidden and its glyph has no live reading.
     private var metricItems: [StatMetric: MetricItem] = [:]
 
     /// Last glyph cache key per metric, so refreshLabels rebuilds a status-item image only when its
@@ -223,7 +225,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
 
         // The Control Center hub is always visible on the right edge of the bar — it's the
         // always-present anchor for turning metrics back on. Its glyph carries no live number, so
-        // it's set once here rather than rebuilt each second in refreshLabels.
+        // refreshLabels leaves it alone; only the update dot changes it (see the sink below).
         configure(popover: controlCenterPopover,
                   root: ControlCenterView(battery: batteryReader, cpu: cpuReader, gpu: gpuReader,
                                           memory: memoryReader,
@@ -239,8 +241,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             guard let self else { return }
             self.toggle(self.controlCenterPopover, anchor: self.controlCenterSegment)
         }
-        controlCenterSegment.setAccessibilityLabel("Control Center")
         statusItem.button?.addSubview(controlCenterSegment)
+        announcedUpdateObserver = updater.$announced.sink { [weak self] update in
+            self?.controlCenterSegment.image = controlCenterMenuBarImage(updateAvailable: update != nil)
+            self?.controlCenterSegment.setAccessibilityLabel(
+                update == nil ? "Control Center" : "Control Center, update available")
+        }
 
         // The toggleable metrics, laid out strictly to the left of Control Center (Bluetooth →
         // Network → Memory → GPU → CPU → Battery → Main). Each pairs its reader-typed detail view
