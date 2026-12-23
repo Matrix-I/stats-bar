@@ -57,7 +57,10 @@ final class Client {
     let fd: Int32
     private var buffer = Data()
     private var source: DispatchSourceRead?
-    private(set) var lastSeen = Date()
+    /// In system uptime, not wall-clock time: setting the clock back must not hide a hung app from the
+    /// watchdog. Uptime stands still while the Mac sleeps, so an app that could not ping then is not
+    /// taken for a hung one on wake; the fans went back to Auto before the sleep anyway.
+    private(set) var lastSeen = ProcessInfo.processInfo.systemUptime
     var onClose: (() -> Void)?
 
     init(fd: Int32) { self.fd = fd }
@@ -89,7 +92,7 @@ final class Client {
         while source != nil, let newline = buffer.firstIndex(of: UInt8(ascii: "\n")) {
             let line = String(decoding: buffer[buffer.startIndex..<newline], as: UTF8.self)
             buffer.removeSubrange(buffer.startIndex...newline)
-            lastSeen = Date()
+            lastSeen = ProcessInfo.processInfo.systemUptime
             reply(fans.reply(to: line))
         }
     }
@@ -183,7 +186,7 @@ acceptSource.resume()
 let watchdog = DispatchSource.makeTimerSource(queue: queue)
 watchdog.schedule(deadline: .now() + 1, repeating: 1)
 watchdog.setEventHandler {
-    fans.tick(silence: client.map { Date().timeIntervalSince($0.lastSeen) })
+    fans.tick(silence: client.map { ProcessInfo.processInfo.systemUptime - $0.lastSeen })
 }
 watchdog.resume()
 
