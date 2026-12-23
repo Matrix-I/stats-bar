@@ -22,9 +22,7 @@ struct CPUInfo {
     var load = CPULoad()
 
     var coreCount = 0
-    var efficiencyCoreCount = 0
-    var performanceCoreCount = 0
-    var superCoreCount = 0
+    var clusters = CPUClusters()
 
     // Marketing name of the chip, from sysctl machdep.cpu.brand_string (e.g. "Apple M1 Pro").
     // nil when the key is unreadable.
