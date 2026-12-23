@@ -40,7 +40,7 @@ final class Updater: ObservableObject {
         do {
             try updater.start()
         } catch {
-            NSLog("StatsBar: Sparkle updater failed to start — \(error.localizedDescription)")
+            NSLog("%@", "StatsBar: Sparkle updater failed to start — \(error.localizedDescription)")
         }
     }
 
