@@ -148,7 +148,7 @@ struct BatteryDetailView: View {
                 androidReader.setPanelOpen(open)
                 // Whether the fan helper is installed, current and answering can change while the
                 // popover is closed (an update, an uninstall in Terminal), so it is re-checked on open.
-                if open { fanController.refresh() }
+                if open { fanController.refresh() } else { fanController.popoverClosed() }
             },
             onScreenHeight: { h in if h > 0 { panelScreenHeight = h } }
         ))

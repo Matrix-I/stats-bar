@@ -22,7 +22,32 @@ struct HelperError: Error, CustomStringConvertible, Equatable {
     }
 }
 
+extension HelperError {
+    /// What the line under the mode control says when the helper could not be reached. Named here because
+    /// the line is all that is kept of a failure, so this is how it is recognised later.
+    static let lostConnection = "Lost the connection to the fan helper."
+    static let noAnswer = "The fan helper did not answer."
+    static let notRunning = "The fan helper is not running."
+    static let noSocket = "Could not create a socket."
+
+    /// Whether `message` says only that. Without its period it is the same line: that is what remains
+    /// after a note that a fan is still being returned was added to it and has gone again.
+    static func isAboutConnection(_ message: String?) -> Bool {
+        guard let message else { return false }
+        return [lostConnection, noAnswer, notRunning, noSocket].contains { message == $0 || message + "." == $0 }
+    }
+}
+
 extension FanProtocol {
+    /// The line under the control once the popover has closed, given the helper's answer to a `version`
+    /// sent then. A lost connection is over when the helper answers, but the line is the only thing that
+    /// says why the fans went to Auto, and a restarted helper answers as soon as the popover opens. So
+    /// it goes on closing: whoever had the popover open has had it in front of them.
+    static func messageAfterClose(_ message: String?, answer: Result<FanReply, HelperError>) -> String? {
+        guard case .success = answer, HelperError.isAboutConnection(message) else { return message }
+        return nil
+    }
+
     /// `message` with the helper's `note` that a fan is still being returned. The note comes with every
     /// ping, so it replaces an older one, but never the reason why the fans had to go back at all.
     static func adding(note: String, to message: String?) -> String {

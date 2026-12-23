@@ -36,7 +36,8 @@ final class FanController: ObservableObject {
 
     @Published private(set) var mode: Mode = .auto
     @Published private(set) var helper: HelperState = .unknown
-    /// One line under the mode control; cleared by the next successful command.
+    /// One line under the mode control; cleared by the next successful command. A line about the
+    /// connection also goes when the popover closes on a helper that answers (popoverClosed).
     @Published private(set) var message: String?
     /// True while an install/uninstall password dialog is up, so the button can't be pressed twice.
     @Published private(set) var isInstalling = false
@@ -103,6 +104,22 @@ final class FanController: ObservableObject {
             case .success: self.helper = .unavailable("The fan helper gave an unexpected reply.")
             case let .failure(reason): self.helper = .unavailable(reason.description)
             }
+        }
+    }
+
+    /// The popover closed. A line that only says the helper could not be reached has been seen by now,
+    /// so it goes if the helper answers. Asked here because nothing else does after a lost connection:
+    /// the pings stop with it, and the question at the next open would come too late to tell whether
+    /// the line had been seen.
+    ///
+    /// Not while a mode is under way: its failure would set a line after the popover is gone, and the
+    /// answer to this question would follow and remove it unseen. Nothing is lost by not asking, since
+    /// every way such a mode can end replaces the old line.
+    func popoverClosed() {
+        guard request.underWay == nil, HelperError.isAboutConnection(message) else { return }
+        send([.version]) { [weak self] answer in
+            guard let self else { return }
+            self.message = FanProtocol.messageAfterClose(self.message, answer: answer)
         }
     }
 
@@ -321,7 +338,7 @@ private final class HelperConnection: @unchecked Sendable {
         guard written == bytes.count else {
             let isClosed = written < 0 && errno == EPIPE
             closeSocket()
-            return .failure(HelperError(description: "Lost the connection to the fan helper.",
+            return .failure(HelperError(description: HelperError.lostConnection,
                                         isConnectionClosed: isClosed))
         }
         // Byte at a time is fine for replies a dozen bytes long, and it means nothing past the newline
@@ -334,7 +351,7 @@ private final class HelperConnection: @unchecked Sendable {
                 // Not the timeout: a helper that hangs would only be waited for twice.
                 let isClosed = n == 0 || errno == ECONNRESET
                 closeSocket()
-                return .failure(HelperError(description: "The fan helper did not answer.",
+                return .failure(HelperError(description: HelperError.noAnswer,
                                             isConnectionClosed: isClosed))
             }
             if byte == UInt8(ascii: "\n") { break }
@@ -352,7 +369,7 @@ private final class HelperConnection: @unchecked Sendable {
 
     private func connect() -> HelperError? {
         let s = socket(AF_UNIX, SOCK_STREAM, 0)
-        guard s >= 0 else { return HelperError(description: "Could not create a socket.") }
+        guard s >= 0 else { return HelperError(description: HelperError.noSocket) }
         // Two seconds each way: the helper's retries pause for at most 0.9 s per command, however many
         // fans there are (0.45 s for the targets, as much again to undo them), so anything slower is a
         // helper that is not going to answer.
@@ -374,7 +391,7 @@ private final class HelperConnection: @unchecked Sendable {
         }
         guard rc == 0 else {
             Darwin.close(s)
-            return HelperError(description: "The fan helper is not running.")
+            return HelperError(description: HelperError.notRunning)
         }
         fd = s
         return nil
