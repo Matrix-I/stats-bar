@@ -16,7 +16,7 @@
 import Foundation
 import IOKit
 
-final class SMCWriter {
+final class SMCWriter: FanSMC {
     private var conn: io_connect_t = 0
     let isAvailable: Bool
 
@@ -44,6 +44,8 @@ final class SMCWriter {
     private static let readBytes: UInt8 = 5     // SMC_CMD_READ_BYTES
     private static let writeBytes: UInt8 = 6    // SMC_CMD_WRITE_BYTES
     private static let readKeyInfo: UInt8 = 9   // SMC_CMD_READ_KEYINFO
+    /// The `result` byte for a key this Mac does not have (read back for an absent F0Md and Ftst).
+    private static let keyNotFound: UInt8 = 0x84
     private static let kSMCHandleYPCEvent: UInt32 = 2
     /// The attribute bit the SMC sets on keys it accepts writes to.
     private static let writableAttribute: UInt8 = 0x40
@@ -53,6 +55,7 @@ final class SMCWriter {
         case layout(String, found: String)
         case notWritable(String)
         case rejected(String)
+        case noAnswer(String)
 
         var description: String {
             switch self {
@@ -60,6 +63,7 @@ final class SMCWriter {
             case let .layout(k, found): return "\(k) has layout \(found), refusing to write"
             case let .notWritable(k): return "\(k) is not writable"
             case let .rejected(k): return "the SMC rejected the write to \(k)"
+            case let .noAnswer(k): return "the SMC did not answer for \(k)"
             }
         }
     }
@@ -83,12 +87,17 @@ final class SMCWriter {
         return String(bytes: b, encoding: .ascii) ?? "????"
     }
 
-    private func call(_ input: inout Param) -> Param? {
+    /// The SMC's answer, which can still be a refusal (`result`); nil when there was none.
+    private func answer(_ input: inout Param) -> Param? {
         var output = Param()
         var outSize = MemoryLayout<Param>.stride
         guard IOConnectCallStructMethod(conn, Self.kSMCHandleYPCEvent, &input, MemoryLayout<Param>.stride,
-                                        &output, &outSize) == KERN_SUCCESS,
-              output.result == 0 else { return nil }
+                                        &output, &outSize) == KERN_SUCCESS else { return nil }
+        return output
+    }
+
+    private func call(_ input: inout Param) -> Param? {
+        guard let output = answer(&input), output.result == 0 else { return nil }
         return output
     }
 
@@ -98,7 +107,15 @@ final class SMCWriter {
         return call(&p)?.keyInfo
     }
 
-    func exists(_ key: String) -> Bool { keyInfo(key) != nil }
+    func exists(_ key: String) throws -> Bool {
+        var p = Param(); p.key = fourCC(key); p.data8 = Self.readKeyInfo
+        guard isAvailable, let output = answer(&p) else { throw WriteError.noAnswer(key) }
+        switch output.result {
+        case 0: return true
+        case Self.keyNotFound: return false
+        default: throw WriteError.noAnswer(key)
+        }
+    }
 
     /// A `flt ` or `ui8 ` key as a Double; nil for anything else, a missing key, or a non-finite value
     /// (the same refusal SMC.readFloat makes, and for the same reason: the caller turns it into a write).
