@@ -22,6 +22,7 @@ import shutil
 import subprocess
 import sys
 import time
+from xml.parsers.expat import ExpatError
 
 # ---------------------------------------------------------------- helpers ---
 
@@ -42,6 +43,19 @@ def run(cmd, timeout=5):
         return res.stdout if res.returncode == 0 else b""
     except (subprocess.SubprocessError, OSError):
         return b""
+
+
+def parse_ioreg(raw):
+    """The IORegistry entry in a diagnostics reply, or None when the reply cannot be read."""
+    try:
+        reply = plistlib.loads(raw)
+    # What plistlib lets through on a damaged plist: ValueError covers InvalidFileException and bad
+    # text or numbers, LookupError an unknown encoding, AttributeError a malformed date, RecursionError
+    # containers nested too deep.
+    except (ExpatError, ValueError, TypeError, LookupError, AttributeError, RecursionError):
+        return None
+    reg = reply.get("IORegistry", {}) if isinstance(reply, dict) else None
+    return reg if isinstance(reg, dict) else None
 
 
 def fix_signed(v):
@@ -192,7 +206,7 @@ def read_ios():
         if not shutil.which(tool):
             sys.exit("Missing libimobiledevice.\nInstall it with:  brew install libimobiledevice")
 
-    udids = run(["idevice_id", "-l"]).decode().split()
+    udids = run(["idevice_id", "-l"]).decode(errors="replace").split()
     if not udids:
         sys.exit("No iPhone/iPad found over USB.\n"
                  "→ Plug in the cable, unlock the device, tap Trust, then try again.")
@@ -203,18 +217,19 @@ def read_ios():
         for key, field in (("DeviceName", "name"),
                            ("ProductType", "model"),
                            ("ProductVersion", "ios")):
-            dev[field] = run(["ideviceinfo", "-u", u, "-k", key]).decode().strip() or None
+            reply = run(["ideviceinfo", "-u", u, "-k", key])
+            dev[field] = reply.decode(errors="replace").strip() or None
 
         raw = run(["idevicediagnostics", "-u", u,
                    "ioregentry", "AppleSmartBattery"])
-        # run() reports a failure as empty output, it does not raise. A locked phone lands here.
-        if not raw:
+        # run() reports a failure as empty output, it does not raise. A locked phone lands here, and
+        # so does a tool that succeeds with a cut off or invalid reply.
+        reg = parse_ioreg(raw) if raw else None
+        if reg is None:
             dev["error"] = ("Couldn't read diagnostics — "
                             "unlock the device + tap Trust, then try again.")
             results.append(dev)
             continue
-        reg = plistlib.loads(raw).get("IORegistry", {})
-
         design = reg.get("DesignCapacity") or 0
         maxcap = (reg.get("AppleRawMaxCapacity")
                   or reg.get("NominalChargeCapacity") or 0)
