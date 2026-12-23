@@ -81,14 +81,11 @@ struct CPUDetailView: View {
     }
 
     /// The chip identity shown above the rings — its marketing name plus the core split, e.g.
-    /// "Apple M1 Pro (2E/6P)". The (…E/…P) suffix only appears on chips that report both cluster
-    /// counts (Apple Silicon); an Intel Mac shows just the brand string.
+    /// "Apple M1 Pro (2E/6P)". The suffix only appears on chips that report more than one cluster
+    /// (Apple Silicon); an Intel Mac shows just the brand string.
     private var chipSubtitle: String? {
         guard let name = info.chipName, !name.isEmpty else { return nil }
-        let e = info.efficiencyCoreCount, p = info.performanceCoreCount
-        let s = info.superCoreCount
-        if s > 0 && e > 0 && p > 0 { return "\(name) (\(s)S/\(p)P/\(e)E)" }
-        return (e > 0 && p > 0) ? "\(name) (\(e)E/\(p)P)" : name
+        return info.clusters.splitLabel.map { "\(name) (\($0))" } ?? name
     }
 
     private var usageRing: some View {
@@ -262,10 +259,12 @@ struct CPUDetailView: View {
     /// that ordering was confirmed. A chip that reports no cluster split (Intel) gets one flat colour
     /// rather than a misleading teal/purple division.
     private func coreColor(_ idx: Int) -> Color {
-        guard info.efficiencyCoreCount > 0, info.performanceCoreCount > 0 else { return CPUPalette.user }
-        if idx < info.efficiencyCoreCount { return CPUPalette.efficiency }
-        if info.superCoreCount > 0, idx >= info.efficiencyCoreCount + info.performanceCoreCount { return CPUPalette.superCore }
-        return CPUPalette.performance
+        switch info.clusters.tier(ofCore: idx) {
+        case .efficiency:  return CPUPalette.efficiency
+        case .performance: return CPUPalette.performance
+        case .superCore:   return CPUPalette.superCore
+        case nil:          return CPUPalette.user
+        }
     }
 
     // MARK: Frequency
