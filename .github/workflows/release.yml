@@ -74,15 +74,6 @@ jobs:
         if: github.event_name == 'push'
         run: scripts/release/check_release_tag.sh "$GITHUB_REF_NAME"
 
-      # Same key as ci.yml, so a cache CI already filled is reused.
-      - name: Cache Sparkle
-        uses: actions/cache@v6
-        with:
-          path: |
-            Frameworks
-            .sparkle-tools
-          key: sparkle-${{ hashFiles('fetch_sparkle.sh') }}
-
       - name: Import the signing identity
         env:
           P12_BASE64: ${{ secrets.SIGN_CERT_P12_BASE64 }}
@@ -91,6 +82,9 @@ jobs:
 
       # Runs the unit tests (refusing a zero-test run), builds, signs, verifies the seal, refuses an ad-hoc
       # bundle, and names the DMG from the bundle's own version.
+      #
+      # build_app.sh fetches Sparkle on the way. No cache step on purpose, unlike ci.yml: this framework
+      # ships to every user, and only a fresh download is checked against the hash in fetch_sparkle.sh.
       - name: Build the DMG
         run: ./build_dmg.sh
 
