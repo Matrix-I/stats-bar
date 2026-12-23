@@ -12,6 +12,23 @@ struct HelperError: Error, CustomStringConvertible, Equatable {
     let description: String
 }
 
+extension FanProtocol {
+    /// `message` with the helper's `note` that a fan is still being returned. The note comes with every
+    /// ping, so it replaces an older one, but never the reason why the fans had to go back at all.
+    static func adding(note: String, to message: String?) -> String {
+        guard var cause = withoutReturnNote(message) else { return note }
+        if cause.hasSuffix(".") { cause.removeLast() }
+        return cause + noteSeparator + note
+    }
+
+    /// `message` with another reason, keeping the note if it has one: a refusal does not make the fan
+    /// that is still being returned any less stuck.
+    static func replacingReason(of message: String?, with reason: String) -> String {
+        guard let message, let note = message.range(of: stillReturning) else { return reason }
+        return adding(note: String(message[note.lowerBound...]), to: reason)
+    }
+}
+
 enum FanPingAnswer: Equatable {
     /// What the mode control is doing when the answer arrives.
     enum Control: Equatable {
@@ -28,7 +45,7 @@ enum FanPingAnswer: Equatable {
     case nothing
     /// Show Auto, with this line under it.
     case fellBack(String?)
-    /// Show Auto and the reason, and keep asking until the fans are back.
+    /// Show Auto with this line, and keep asking until the fans are back.
     case stillReturning(String)
     /// The helper holds a fan although the control shows Auto: tell it to let go.
     case sendAuto
@@ -46,19 +63,25 @@ enum FanPingAnswer: Equatable {
         case .success(.error(FanProtocol.notOverridden)):
             switch control {
             case .overriding: return .fellBack("The fans went back to automatic control.")
-            case .awaitingAuto: return .fellBack(nil)
+            case .awaitingAuto: return .fellBack(FanProtocol.withoutReturnNote(message))
             case .auto, .applying:
                 // Nothing is owed, so a note that says otherwise is stale. Any other line stays.
                 let kept = FanProtocol.withoutReturnNote(message)
                 return kept == message ? .nothing : .fellBack(kept)
             }
         case let .success(.error(reason)):
-            return .stillReturning(reason)
+            // Under Max or Manual the line is about something else, such as an earlier refusal of Manual.
+            let text = control == .overriding ? reason : FanProtocol.adding(note: reason, to: message)
+            return control == .awaitingAuto && text == message ? .nothing : .stillReturning(text)
         case let .success(other):
             return control == .auto ? .nothing : .fellBack("Unexpected reply: \(other.line)")
         case let .failure(error):
             // A plain Auto claims nothing that a silent helper disproves; `version` reports its absence.
-            return control == .auto ? .nothing : .fellBack(error.description)
+            if control == .auto { return .nothing }
+            // Losing the connection returns the fans, so the reason they had to go back says more. Under
+            // Max or Manual there is no such reason yet: the lost connection is it.
+            let reason = control == .awaitingAuto ? FanProtocol.withoutReturnNote(message) : nil
+            return .fellBack(reason ?? error.description)
         }
     }
 }
