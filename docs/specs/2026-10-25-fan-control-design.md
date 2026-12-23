@@ -87,14 +87,18 @@ mode is not Auto it sends `ping` every 2 s. It also exposes the helper state (`n
 ### 4. `Sources/Support/FanHelperInstaller.swift`
 
 Install, update and uninstall via one `osascript -e 'do shell script "…" with administrator
-privileges'` each: copy the binary to `/Library/PrivilegedHelperTools/local.statsbar.fanhelper`, write
+privileges'` each: copy the binary's bytes into a directory only root can enter, verify that copy, then
+`launchctl bootout` the old job, move the copy to
+`/Library/PrivilegedHelperTools/local.statsbar.fanhelper` and the plist to
 `/Library/LaunchDaemons/local.statsbar.fanhelper.plist` (`RunAtLoad`, `KeepAlive`, the uid argument),
-and `launchctl bootout` + `launchctl bootstrap system` it. The script and the plist are assembled in
+and `launchctl bootstrap system` it. The plist travels inside the script, and the copy must have the
+code directory hash that `build_app.sh` linked into the app (`__TEXT,__fanhelper`), because any process
+of the user can change the files in the bundle. The script and the plist are assembled in
 `Sources/Core/FanHelperInstallScript.swift`, where the two layers of quoting between a bundle path and
 the root shell are tested.
 
-"Update fan helper…" is offered when the installed helper's **code directory hash** differs from the
-bundled one, or when it reports a different protocol version. Not a byte comparison: the signature
+"Update fan helper…" is offered when the installed helper's **code directory hash** differs from
+the one linked into the app, or when it reports a different protocol version. Not a byte comparison: the signature
 embeds its signing time, so identical code signed twice differs byte-for-byte (measured: two builds,
 different SHA-1, same cdhash).
 

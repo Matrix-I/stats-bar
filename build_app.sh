@@ -20,7 +20,6 @@ done
 # no-op on subsequent builds, so normal rebuilds don't touch the network.
 ./fetch_sparkle.sh
 
-echo "🔨 Compiling $APP (Sources/*.swift) ..."
 # Compile every source file in Sources/ as one module. The other top-level *.swift files
 # (icon_gen.swift, screeninfo.swift) are standalone tools and are deliberately excluded.
 # -F/-framework link Sparkle; the added @rpath resolves it from Contents/Frameworks at runtime.
@@ -52,7 +51,8 @@ TARGET="$(uname -m)-apple-macos13.0"
 # and the honest way to ask it is to compile something that would need one. A version check would
 # also have to guess which future CLT starts shipping the plugin.
 PROBE="$(mktemp -t statsbar-sdk-probe)".swift
-trap 'rm -f "$PROBE"' EXIT
+BUILD_TMP="$(mktemp -d -t statsbar-build)"
+trap 'rm -rf "$PROBE" "$BUILD_TMP"' EXIT
 printf 'import SwiftUI\nstruct P: View { @State var n = 0; var body: some View { Text("\\(n)") } }\n' > "$PROBE"
 sdk_compiles() { swiftc -parse-as-library -target "$TARGET" -sdk "$1" -typecheck "$PROBE" >/dev/null 2>&1; }
 
@@ -75,10 +75,67 @@ if ! sdk_compiles "$DEFAULT_SDK"; then
     SDKROOT_FLAGS=(-sdk "$FALLBACK")
 fi
 
+# Code signing.
+#
+# macOS ties granted permissions (TCC: Location — used for the Wi-Fi network name — Screen
+# Recording, etc.) to the code-signing "designated requirement". An *ad-hoc* signature's requirement
+# is the binary's cdhash, which changes on every build, so an ad-hoc-signed app is treated as brand
+# new after each rebuild/version bump and re-prompts for permission. Signing with a *stable* identity
+# keeps the requirement constant (identifier + certificate), so permissions persist across upgrades.
+#
+# Set STATSBAR_SIGN_IDENTITY to a code-signing certificate name to use it; a free self-signed one
+# works fine for local use. To create one: Keychain Access ▸ Certificate Assistant ▸ Create a
+# Certificate… → Name "StatsBar Local", Identity Type "Self Signed Root", Certificate Type
+# "Code Signing". Then either `export STATSBAR_SIGN_IDENTITY="StatsBar Local"` or just name it
+# that (the default below). Without a matching identity we fall back to ad-hoc (re-prompts remain).
+#
+# NOTE: we look the identity up WITHOUT `find-identity -v`. A self-signed cert isn't trusted as a
+# root, so the `-v` (valid) filter hides it — but codesign signs with it fine anyway (signing needs
+# the private key, not a trusted chain), and TCC keys permissions to the cert hash regardless of
+# trust. So requiring `-v` here would needlessly fall back to ad-hoc for exactly the self-signed
+# local cert this is meant to use. We still confirm a private key exists (an identity, not a bare
+# cert) by matching the numbered "N) <hash> "<name>"" identity line.
+SIGN_IDENTITY="${STATSBAR_SIGN_IDENTITY:-StatsBar Local}"
+if security find-identity -p codesigning 2>/dev/null | grep -qF "\"$SIGN_IDENTITY\""; then
+    echo "🔏 Signing with stable identity: $SIGN_IDENTITY (permissions persist across upgrades)"
+    SIGN_TO="$SIGN_IDENTITY"
+else
+    echo "🔏 No stable signing identity ('$SIGN_IDENTITY') — ad-hoc signing."
+    echo "   Permissions (e.g. Location) will re-prompt after each rebuild. See build_app.sh header."
+    SIGN_TO="-"
+fi
+
+# The fan helper: a separate root LaunchDaemon, so a separate binary. Helper/ sits outside Sources/
+# precisely so the `find Sources` above never pulls it into the app module. It shares exactly one file
+# with the app — Sources/Core/FanControl.swift, the wire protocol and the RPM clamp — so the two cannot
+# disagree about what a command means. No -parse-as-library: Helper/main.swift is top-level code.
+# FanHelperInstaller copies it from Resources into /Library/PrivilegedHelperTools on the user's say-so.
+#
+# Built and signed BEFORE the app, because the app carries its code directory hash: the installer runs
+# as root and must refuse a helper swapped inside the bundle, so the hash has to live somewhere the
+# swapper cannot write, which is the app's own signed code (see FanHelperInstaller). Signing the helper
+# again afterwards with another identity changes that hash, and the app then refuses to install it. It
+# is signed with an explicit identifier because codesign would otherwise derive one from the file name.
+HELPER="$BUILD_TMP/local.statsbar.fanhelper"
+echo "🔨 Compiling the fan helper (Helper/*.swift) ..."
+# shellcheck disable=SC2086
+swiftc -O -target "$TARGET" ${SDKROOT_FLAGS[@]+"${SDKROOT_FLAGS[@]}"} Helper/*.swift Sources/Core/FanControl.swift \
+    -o "$HELPER"
+if [ "$SIGN_TO" = "-" ]; then
+    codesign --force -s - -i local.statsbar.fanhelper "$HELPER" || echo "⚠️  ad-hoc codesign of the fan helper failed"
+else
+    codesign --force -s "$SIGN_TO" -i local.statsbar.fanhelper "$HELPER"
+fi
+HELPER_HASH="$(codesign -dvvv "$HELPER" 2>&1 | sed -n 's/^CDHash=//p' || true)"
+[ -n "$HELPER_HASH" ] || { echo "❌ The fan helper has no code directory hash — is it signed?" >&2; exit 1; }
+printf '%s' "$HELPER_HASH" > "$BUILD_TMP/helper.cdhash"
+
+echo "🔨 Compiling $APP (Sources/*.swift) ..."
 # shellcheck disable=SC2086
 swiftc -O -parse-as-library -target "$TARGET" ${SDKROOT_FLAGS[@]+"${SDKROOT_FLAGS[@]}"} $SOURCES \
     -F "$PWD/Frameworks" -framework Sparkle \
     -Xlinker -rpath -Xlinker "@executable_path/../Frameworks" \
+    -Xlinker -sectcreate -Xlinker __TEXT -Xlinker __fanhelper -Xlinker "$BUILD_TMP/helper.cdhash" \
     -o "$APP"
 
 echo "📦 Building the app bundle ..."
@@ -95,16 +152,7 @@ if [ -f "AppIcon.icns" ]; then
     cp "AppIcon.icns" "$APP.app/Contents/Resources/AppIcon.icns"
 fi
 
-# The fan helper: a separate root LaunchDaemon, so a separate binary. Helper/ sits outside Sources/
-# precisely so the `find Sources` above never pulls it into the app module. It shares exactly one file
-# with the app — Sources/Core/FanControl.swift, the wire protocol and the RPM clamp — so the two cannot
-# disagree about what a command means. No -parse-as-library: Helper/main.swift is top-level code.
-# FanHelperInstaller copies it from Resources into /Library/PrivilegedHelperTools on the user's say-so.
-HELPER="$APP.app/Contents/Resources/local.statsbar.fanhelper"
-echo "🔨 Compiling the fan helper (Helper/*.swift) ..."
-# shellcheck disable=SC2086
-swiftc -O -target "$TARGET" ${SDKROOT_FLAGS[@]+"${SDKROOT_FLAGS[@]}"} Helper/*.swift Sources/Core/FanControl.swift \
-    -o "$HELPER"
+cp "$HELPER" "$APP.app/Contents/Resources/"
 
 cat > "$APP.app/Contents/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
@@ -156,42 +204,10 @@ cat > "$APP.app/Contents/Info.plist" <<'PLIST'
 </plist>
 PLIST
 
-# Code signing.
-#
-# macOS ties granted permissions (TCC: Location — used for the Wi-Fi network name — Screen
-# Recording, etc.) to the code-signing "designated requirement". An *ad-hoc* signature's requirement
-# is the binary's cdhash, which changes on every build, so an ad-hoc-signed app is treated as brand
-# new after each rebuild/version bump and re-prompts for permission. Signing with a *stable* identity
-# keeps the requirement constant (identifier + certificate), so permissions persist across upgrades.
-#
-# Set STATSBAR_SIGN_IDENTITY to a code-signing certificate name to use it; a free self-signed one
-# works fine for local use. To create one: Keychain Access ▸ Certificate Assistant ▸ Create a
-# Certificate… → Name "StatsBar Local", Identity Type "Self Signed Root", Certificate Type
-# "Code Signing". Then either `export STATSBAR_SIGN_IDENTITY="StatsBar Local"` or just name it
-# that (the default below). Without a matching identity we fall back to ad-hoc (re-prompts remain).
-#
-# NOTE: we look the identity up WITHOUT `find-identity -v`. A self-signed cert isn't trusted as a
-# root, so the `-v` (valid) filter hides it — but codesign signs with it fine anyway (signing needs
-# the private key, not a trusted chain), and TCC keys permissions to the cert hash regardless of
-# trust. So requiring `-v` here would needlessly fall back to ad-hoc for exactly the self-signed
-# local cert this is meant to use. We still confirm a private key exists (an identity, not a bare
-# cert) by matching the numbered "N) <hash> "<name>"" identity line.
-SIGN_IDENTITY="${STATSBAR_SIGN_IDENTITY:-StatsBar Local}"
-if security find-identity -p codesigning 2>/dev/null | grep -qF "\"$SIGN_IDENTITY\""; then
-    echo "🔏 Signing with stable identity: $SIGN_IDENTITY (permissions persist across upgrades)"
-    SIGN_TO="$SIGN_IDENTITY"
-else
-    echo "🔏 No stable signing identity ('$SIGN_IDENTITY') — ad-hoc signing."
-    echo "   Permissions (e.g. Location) will re-prompt after each rebuild. See build_app.sh header."
-    SIGN_TO="-"
-fi
-
 # Sign inside-out: the embedded Sparkle framework first (it nests Updater.app + XPC services, which
-# codesign --deep signs with our identity so Sparkle's runtime sees a matching signature), then the fan
-# helper, then seal the app bundle around both. Ad-hoc ('-') signing is tolerated on failure; a real
-# identity must succeed. The helper is signed with an explicit identifier because codesign would
-# otherwise derive one from the file name, and FanHelperInstaller compares installed and bundled
-# helpers by cdhash, which signing a second time with the same code leaves unchanged.
+# codesign --deep signs with our identity so Sparkle's runtime sees a matching signature), then seal the
+# app bundle around it and the fan helper, which was signed when it was built. Ad-hoc ('-') signing is
+# tolerated on failure; a real identity must succeed.
 SPARKLE_FW="$APP.app/Contents/Frameworks/Sparkle.framework"
 if [ "$SIGN_TO" = "-" ]; then
     # `|| ...` alone is what tolerates the failure; the 2>/dev/null this used to carry additionally
@@ -200,12 +216,21 @@ if [ "$SIGN_TO" = "-" ]; then
     # `codesign --verify` error with its diagnostic already discarded, and would not reproduce locally,
     # where the other branch is fatal and loud.
     codesign --force --deep -s - "$SPARKLE_FW" || echo "⚠️  ad-hoc codesign of Sparkle.framework failed"
-    codesign --force -s - -i local.statsbar.fanhelper "$HELPER" || echo "⚠️  ad-hoc codesign of the fan helper failed"
     codesign --force -s - "$APP.app" || echo "⚠️  ad-hoc codesign of $APP.app failed"
 else
     codesign --force --deep -s "$SIGN_TO" "$SPARKLE_FW"
-    codesign --force -s "$SIGN_TO" -i local.statsbar.fanhelper "$HELPER"
     codesign --force -s "$SIGN_TO" "$APP.app"
+fi
+
+# The app must carry the hash of the helper it ships with. Nothing else notices when it does not: the
+# app builds, signs and runs, and only "Enable fan control…" fails, on the user's machine. Both sides are
+# read back from the finished bundle, so a lost linker flag and a helper signed again both end here.
+segedit "$APP.app/Contents/MacOS/$APP" -extract __TEXT __fanhelper "$BUILD_TMP/linked.cdhash" || true
+LINKED_HASH="$(cat "$BUILD_TMP/linked.cdhash" 2>/dev/null || true)"
+SHIPPED_HASH="$(codesign -dvvv "$APP.app/Contents/Resources/local.statsbar.fanhelper" 2>&1 | sed -n 's/^CDHash=//p' || true)"
+if [ -z "$SHIPPED_HASH" ] || [ "$LINKED_HASH" != "$SHIPPED_HASH" ]; then
+    echo "❌ The app carries the fan helper hash '$LINKED_HASH', but the bundled helper has '$SHIPPED_HASH'." >&2
+    exit 1
 fi
 
 # Force LaunchServices to re-register this exact bundle and drop any cached icon render, so the
