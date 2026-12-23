@@ -132,3 +132,18 @@ struct UsageHistoryTests {
         #expect(points.allSatisfy { $0.x == 0 && $0.y == 0 })
     }
 }
+
+@Suite("UsageHistory spoken summary")
+struct UsageHistorySummaryTests {
+    @Test("the summary gives the latest, average and highest reading")
+    func summary() {
+        var history = UsageHistory(capacity: 4)
+        [100.0, 20, 40, 90, 30].forEach { history.append($0) }   // the 100 has been evicted
+        #expect(history.spokenSummary == "latest 30%, average 45%, highest 90%")
+    }
+
+    @Test("an empty history says so")
+    func empty() {
+        #expect(UsageHistory(capacity: 4).spokenSummary == "no readings yet")
+    }
+}

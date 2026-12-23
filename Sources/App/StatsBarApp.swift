@@ -506,12 +506,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             if !info.hasBattery {
                 // Same inputs and order as batteryGlyph(), so the label describes the glyph on screen.
                 if case .boltWithPhone(let kind, let r) = currentBatteryChoice() {
-                    return "Plugged in, no battery, \(kind == .iPhone ? "iPhone" : "Android") \(r.percent)%"
-                        + (r.charging ? ", charging" : "")
+                    return "Plugged in, no battery, \(spokenPhone(kind, r))"
                 }
                 return "Plugged in, no battery"
             }
-            return "Battery \(roundedInt(info.chargePercent))%" + (info.isPluggedIn ? ", charging" : "")
+            let mac = "Battery \(roundedInt(info.chargePercent))%, \(macPowerState.spoken)"
+            if case .macWithPhone(let kind, let r) = currentBatteryChoice() {
+                return "\(mac), \(spokenPhone(kind, r))"
+            }
+            return mac
         case .cpu:
             return "CPU \(roundedInt(cpuReader.info.usagePercent))%"
         case .gpu:
@@ -551,6 +554,33 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             android: android?.levelPercent.map { PhoneReading(percent: $0, charging: android?.isPluggedIn ?? false) })
     }
 
+    private var macPowerState: PowerState {
+        let info = batteryReader.info
+        return .of(isCharging: info.isCharging, externalConnected: info.externalConnected,
+                   fullyCharged: info.fullyCharged)
+    }
+
+    private func spokenPhone(_ kind: PhoneKind, _ reading: PhoneReading) -> String {
+        "\(kind == .iPhone ? "iPhone" : "Android") \(reading.percent)%"
+            + (phoneState(kind).map { ", \($0.spoken)" } ?? "")
+    }
+
+    /// The state of the phone currentBatteryChoice picks: a glyph's bolt only says it is plugged in.
+    private func phoneState(_ kind: PhoneKind) -> PowerState? {
+        switch kind {
+        case .iPhone:
+            return iosReader.devices.first.map {
+                .ofPhone(isCharging: $0.isCharging, externalConnected: $0.externalConnected,
+                         fullyCharged: $0.fullyCharged)
+            }
+        case .android:
+            return androidReader.devices.first.map {
+                .ofPhone(isCharging: $0.isCharging, externalConnected: $0.externalConnected,
+                         fullyCharged: $0.fullyCharged)
+            }
+        }
+    }
+
     /// The battery status-item glyph, mirroring the old MenuBarLabel logic: a combined Mac+phone glyph
     /// when the iPhone/Android menu-bar toggle is on and a device is readable, otherwise the plain Mac
     /// battery. iPhone wins over Android when both are present, to keep the item from growing a third
@@ -572,13 +602,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         case .boltOnly:
             return ("nobattery", { desktopPowerMenuBarImage() })
         case .boltWithPhone(let kind, let r):
-            let key = "bolt|\(tag(kind))|\(pct)|\(r.percent)|\(r.charging ? 1 : 0)"
+            // The power states are in the keys for the VoiceOver label, which changes with them.
+            let state = phoneState(kind).map { "\($0)" } ?? ""
+            let key = "bolt|\(tag(kind))|\(pct)|\(r.percent)|\(r.charging ? 1 : 0)|\(state)"
             return (key, {
                 boltWithPhoneMenuBarImage(phonePct: r.percent, phoneCharging: r.charging,
                                           phoneSymbol: symbol(kind), showPercent: showPercent)
             })
         case .macWithPhone(let kind, let r):
-            let key = "\(tag(kind))|\(pct)|\(macPct)|\(info.isPluggedIn ? 1 : 0)|\(r.percent)|\(r.charging ? 1 : 0)"
+            let state = phoneState(kind).map { "\($0)" } ?? ""
+            let key = "\(tag(kind))|\(pct)|\(macPct)|\(info.isPluggedIn ? 1 : 0)|\(macPowerState)|\(r.percent)|\(r.charging ? 1 : 0)|\(state)"
             return (key, {
                 dualMenuBarImage(macPct: macPct, macCharging: info.isPluggedIn,
                                  phonePct: r.percent, phoneCharging: r.charging,
@@ -587,7 +620,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         case .macOnly:
             break
         }
-        let key = "mac|\(pct)|\(macPct)|\(info.isPluggedIn ? 1 : 0)"
+        let key = "mac|\(pct)|\(macPct)|\(info.isPluggedIn ? 1 : 0)|\(macPowerState)"
         return (key, {
             batteryMenuBarImage(level: info.chargePercent / 100,
                                 charging: info.isPluggedIn,

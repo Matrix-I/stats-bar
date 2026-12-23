@@ -90,7 +90,8 @@ struct GPUDetailView: View {
         HStack(spacing: 18) {
             ForEach(utilisations, id: \.label) { u in
                 VStack(spacing: 8) {
-                    RingGauge(segments: [.init(value: u.value / 100, color: u.color)]) {
+                    RingGauge(label: "GPU \(u.label.lowercased())", value: "\(roundedInt(u.value))%",
+                              segments: [.init(value: u.value / 100, color: u.color)]) {
                         Text("\(roundedInt(u.value))%")
                             .font(.system(size: 18, weight: .semibold))
                             .monospacedDigit()
@@ -98,6 +99,7 @@ struct GPUDetailView: View {
                     .frame(width: 72, height: 72)
 
                     Text(u.label).font(.system(size: 12, weight: .medium)).foregroundStyle(.primary)
+                        .accessibilityHidden(true)   // part of the ring's name
                 }
             }
         }
@@ -110,7 +112,7 @@ struct GPUDetailView: View {
     @ViewBuilder
     private var usageHistory: some View {
         SectionCaption("USAGE HISTORY")
-        HistoryChart(history: info.history, color: GPUPalette.device)
+        HistoryChart(label: "GPU usage history", history: info.history, color: GPUPalette.device)
     }
 
     // MARK: Details

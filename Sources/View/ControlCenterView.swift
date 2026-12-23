@@ -125,10 +125,12 @@ struct ControlCenterView: View {
         Button(action: checkForUpdates) {
             HStack(spacing: 10) {
                 Image(systemName: "arrow.down.circle.fill").font(.system(size: 14)).frame(width: 20)
+                    .accessibilityHidden(true)
                 Text(update.isCritical ? "Critical update \(update.version)" : "Update \(update.version) available")
                     .fontWeight(.semibold)
                 Spacer(minLength: 8)
                 Image(systemName: "chevron.right").font(.system(size: 10, weight: .semibold))
+                    .accessibilityHidden(true)
             }
             .contentShape(Rectangle())
         }
@@ -153,7 +155,12 @@ struct ControlCenterView: View {
                 OverviewRow(icon: .symbol(batterySymbol, batteryTint(batteryPercent)),
                             label: "Battery", value: "\(pct(batteryPercent))%",
                             valueColor: batteryTint(batteryPercent),
-                            charging: battery.info.isPluggedIn) { openDetail(.battery) }
+                            charging: battery.info.isPluggedIn,
+                            spokenState: PowerState.of(isCharging: battery.info.isCharging,
+                                                       externalConnected: battery.info.externalConnected,
+                                                       fullyCharged: battery.info.fullyCharged).spoken) {
+                    openDetail(.battery)
+                }
             } else {
                 OverviewRow(icon: .symbol("bolt.fill", .secondary),
                             label: "Power", value: "AC",
@@ -319,12 +326,23 @@ private struct OverviewRow: View {
     let value: String
     let valueColor: Color
     var charging: Bool = false   // overlays a small bolt on the icon (battery while plugged in)
+    var spokenState: String? = nil   // what the icon and its bolt say to the eye, for VoiceOver
     let action: () -> Void
 
     var body: some View {
+        // Not an empty value on the other rows: VoiceOver is given '' there, which is not "no value".
+        if let spokenState {
+            row.accessibilityValue(spokenState)
+        } else {
+            row
+        }
+    }
+
+    private var row: some View {
         Button(action: action) {
             HStack(spacing: 10) {
                 iconView.frame(width: 20, alignment: .center)
+                    .accessibilityHidden(true)
                 Text(label).foregroundStyle(.primary)
                 Spacer(minLength: 8)
                 Text(value)
@@ -336,6 +354,7 @@ private struct OverviewRow: View {
                 Image(systemName: "chevron.right")
                     .font(.system(size: 10, weight: .semibold))
                     .foregroundStyle(.secondary)
+                    .accessibilityHidden(true)
             }
             .contentShape(Rectangle())
         }

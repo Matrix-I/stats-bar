@@ -41,7 +41,7 @@ struct AndroidDeviceRow: View {
                                 Spacer()
                                 Text("\(level)%").font(.caption).fontWeight(.medium).monospacedDigit()
                             }
-                            BarView(pct: Double(level), color: .blue)
+                            BarView(label: "Current charge", pct: Double(level), color: .blue)
                             if let cur = device.currentCapacity, let max = device.maxCapacity {
                                 Text("\(cur) / \(max) mAh")
                                     .font(.caption2).foregroundStyle(.secondary).monospacedDigit()
@@ -57,7 +57,7 @@ struct AndroidDeviceRow: View {
                                     .font(.caption).fontWeight(.medium).monospacedDigit()
                                     .foregroundStyle(healthColor(mc))
                             }
-                            BarView(pct: mc, color: healthColor(mc))
+                            BarView(label: "Maximum Capacity", pct: mc, color: healthColor(mc))
                             if let max = device.maxCapacity, let design = device.designCapacity {
                                 Text("\(max) / \(design) mAh")
                                     .font(.caption2).foregroundStyle(.secondary).monospacedDigit()
