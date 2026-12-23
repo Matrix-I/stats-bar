@@ -26,26 +26,39 @@ private func androidHealthText(_ code: Int?) -> String? {
 final class AndroidDeviceReader: ObservableObject {
     @Published var devices: [AndroidDeviceInfo] = []
     @Published var toolsMissing = false
-    @Published var statusMessage: String?
+    @Published var statusMessage: String? = AndroidDeviceReader.lookingMessage
+
+    /// Shown until the first read lands. An empty list with no status would read as "nothing is
+    /// connected", which nobody has checked yet.
+    private static let lookingMessage = "Looking for Android devices…"
 
     private var isBusy = false
     private lazy var poll = PollingTimer { [weak self] in self?.tick() }
 
     /// Popover visibility, driven by BatteryDetailView (the only view that shows Android data).
-    /// Together with the Android menu-bar glyph it decides how often we look — see `watcher`.
+    /// Together with the two glyph flags below it decides whether and how often we look — see `watcher`.
     /// Main-thread only.
     private var panelOpen = false
 
+    /// The "Show Android in menu bar" toggle, and whether the battery item that carries the glyph is
+    /// shown. Both pushed by AppDelegate, so a change takes effect without the popover. False until
+    /// then, so that nothing runs adb before the settings have been read.
+    private var glyphToggle = false
+    private var batteryItemShown = false
+
+    /// When the last published read landed and who it was for, to judge it after a pause.
+    private var lastRead: (at: ContinuousClock.Instant, by: DeviceReadCadence.Watcher)?
+
     /// Which interval applies to which audience, and how long a device may be missing before it is
     /// dropped — the same Sources/Core type IOSDeviceReader uses. `.android` because this reader has no
-    /// TemperatureAlerter, so it keeps the slower off-screen interval; see that property.
+    /// TemperatureAlerter, so it has no reason to read while nobody is looking; see that property.
     private static let cadence = DeviceReadCadence.android
 
-    /// Who can see the readings right now. Both the read cadence and the presence cache's ride-out
-    /// window are derived from this.
+    /// Who can see the readings right now. Whether to read, the read cadence and the presence cache's
+    /// ride-out window are all derived from this.
     private var watcher: DeviceReadCadence.Watcher {
-        if panelOpen { return .popover }
-        return UserDefaults.standard.bool(forKey: "showAndroidMenuBar") ? .glyph : .nobody
+        DeviceReadCadence.watcher(panelOpen: panelOpen, phoneToggle: glyphToggle,
+                                  batteryItemShown: batteryItemShown)
     }
 
     /// Point the timer at the interval the current audience deserves.
@@ -55,6 +68,7 @@ final class AndroidDeviceReader: ObservableObject {
     /// milliseconds after a tick leaves the next tick fractionally short of the interval, so it skips,
     /// and the effective cadence drifts off the one written down. One rate cannot beat against itself.
     private func applyCadence() {
+        guard Self.cadence.polls(watcher) else { return poll.stop() }
         poll.schedule(every: Self.cadence.interval(watcher, deviceAttached: !devices.isEmpty))
     }
 
@@ -75,19 +89,16 @@ final class AndroidDeviceReader: ObservableObject {
     /// The default 30 s `graceUnreadable` stands: a device still enumerated but unreadable tends to
     /// recover on its own. Nothing here produces `.partial` — an Android read either works or carries
     /// an errorMessage, so there is no locked-device equivalent to graft cached health onto.
-    private var presence = DevicePresenceCache<AndroidDeviceInfo, String>(
-        graceGone: AndroidDeviceReader.cadence.graceGone(.popover, deviceAttached: false)
-    )
+    private var presence = AndroidDeviceReader.emptyPresence()
+
+    private static func emptyPresence() -> DevicePresenceCache<AndroidDeviceInfo, String> {
+        DevicePresenceCache(graceGone: cadence.graceGone(.popover, deviceAttached: false))
+    }
 
     /// Runs the enumeration off the main thread and owns the caches that outlive a single refresh
     /// (device identities, learned battery capacity). See the type for why it is a queue-confined
     /// class rather than an actor.
     private let worker = AndroidDeviceWorker()
-
-    init() {
-        refresh()
-        applyCadence()
-    }
 
     /// Called by BatteryDetailView's visibility reporter. Forces a read on the opening edge, which is
     /// what BatteryReader and IOSDeviceReader both do.
@@ -98,17 +109,47 @@ final class AndroidDeviceReader: ObservableObject {
     /// seconds old — at the moment the popover appeared.
     func setPanelOpen(_ open: Bool) {
         guard open != panelOpen else { return }
+        let wasWatched = Self.cadence.polls(watcher)
         panelOpen = open
+        audienceChanged(wasWatched: wasWatched, readNow: open)
+    }
+
+    /// Called by AppDelegate on every label refresh, so it must be cheap when nothing changed.
+    func setGlyph(toggle: Bool, batteryItemShown: Bool) {
+        guard toggle != glyphToggle || batteryItemShown != self.batteryItemShown else { return }
+        let wasWatched = Self.cadence.polls(watcher)
+        glyphToggle = toggle
+        self.batteryItemShown = batteryItemShown
+        audienceChanged(wasWatched: wasWatched, readNow: !wasWatched)
+    }
+
+    private func audienceChanged(wasWatched: Bool, readNow: Bool) {
+        if !wasWatched, Self.cadence.polls(watcher) { forgetIfOutdated() }
         applyCadence()
-        if open { refresh() }
+        if readNow { refresh() }
+    }
+
+    /// With the reads stopped, nothing notices an unplug, so what is held from before the pause would
+    /// be shown as connected however much later it is. Judged when somebody looks again rather than
+    /// dropped when they leave, so that a quick reopen keeps the rows and the cache behind them while
+    /// the new read runs.
+    private func forgetIfOutdated() {
+        if let last = lastRead,
+           Self.cadence.stillCurrent(readAt: last.at, by: last.by, now: .now) { return }
+        devices = []
+        toolsMissing = false
+        statusMessage = Self.lookingMessage
+        presence = Self.emptyPresence()
     }
 
     /// The timer's handler. The timer already runs at the right interval (see applyCadence), so every
     /// tick is a read; `refresh`'s isBusy guard is what keeps a slow adb cycle from piling up.
     private func tick() { refresh() }
 
+    /// The one place a read starts, so the one place that has to refuse when nobody is looking: a tick
+    /// already queued when the timer stopped still arrives here.
     func refresh() {
-        guard !isBusy else { return }
+        guard Self.cadence.polls(watcher), !isBusy else { return }
         isBusy = true
         // Inherits the main actor, so `publish` lands back here with no extra hop; the await only
         // suspends this task while the worker queue does the blocking probes.
@@ -121,6 +162,10 @@ final class AndroidDeviceReader: ObservableObject {
 
     private func publish(devices fresh: [AndroidDeviceInfo], toolsMissing: Bool, status: String?) {
         self.isBusy = false
+
+        // A read that was in flight when the last viewer left: there is nobody to publish it to.
+        guard Self.cadence.polls(watcher) else { return }
+        lastRead = (.now, watcher)
 
         // Registered before the early return below, not after it: whether anything is attached is one
         // of the cadence's inputs, and adb going missing empties the list, so that path has to relax
