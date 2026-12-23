@@ -123,3 +123,38 @@ struct FanPingAnswerTests {
         #expect(FanProtocol.withoutReturnNote(nil) == nil)
     }
 }
+
+@Suite("Connection line after the popover closes")
+struct FanConnectionLineTests {
+    private let answered = Result<FanReply, HelperError>.success(.version(FanProtocol.version))
+    private let silent = Result<FanReply, HelperError>.failure(HelperError(description: HelperError.noAnswer))
+
+    @Test("a line about the connection leaves once the helper answers again", arguments: [
+        HelperError.lostConnection, HelperError.noAnswer, HelperError.notRunning, HelperError.noSocket,
+        // What is left of it after a return note was added to it and has gone again.
+        String(HelperError.lostConnection.dropLast()),
+    ])
+    func connectionLineLeaves(line: String) {
+        #expect(FanProtocol.messageAfterClose(line, answer: answered) == nil)
+    }
+
+    @Test("it stays while the helper does not answer")
+    func staysWhileSilent() {
+        #expect(FanProtocol.messageAfterClose(HelperError.lostConnection, answer: silent) == HelperError.lostConnection)
+    }
+
+    @Test("every other line stays", arguments: [
+        "the SMC rejected the write to F0Tg", FanHeatLimit.reason, "Unexpected reply: ok",
+        "The fans went back to automatic control.",
+        FanProtocol.stillReturning + "the SMC rejected the write to F0Md",
+        FanProtocol.adding(note: FanProtocol.stillReturning + "F0Md", to: HelperError.lostConnection),
+    ])
+    func otherLinesStay(line: String) {
+        #expect(FanProtocol.messageAfterClose(line, answer: answered) == line)
+    }
+
+    @Test("no line stays no line")
+    func nothingToClear() {
+        #expect(FanProtocol.messageAfterClose(nil, answer: answered) == nil)
+    }
+}
