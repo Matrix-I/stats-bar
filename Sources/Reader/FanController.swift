@@ -9,6 +9,7 @@
 // the helper answers `auto` with an error and keeps trying, and the reason stays under the control
 // until a ping says that it worked. The app also asks once after wake and when the popover opens, since
 // the refusal may have happened while it was not listening. FanPingAnswer decides what each answer means.
+// When the user chooses again before a mode is in place, the last choice wins (FanModeRequest).
 //
 // One thing the helper cannot see is a user who set the fans low and forgot them, because this class
 // keeps the pings going. So Manual ends here when macOS reports that the Mac is too hot (FanHeatLimit).
@@ -47,8 +48,8 @@ final class FanController: ObservableObject {
     private var pingTimer: Timer?
     /// The control shows Auto but the helper has not managed to return every fan yet.
     private var isAwaitingAuto = false
-    /// Max or Manual whose commands are not all answered yet; `mode` changes only when they are.
-    private var underWay: [Mode] = []
+    /// The last choice of Max or Manual; `mode` changes only when all its commands are answered.
+    private var request = FanModeRequest()
     private var sleepObserver: NSObjectProtocol?
     private var wakeObserver: NSObjectProtocol?
     private var thermalObserver: NSObjectProtocol?
@@ -59,7 +60,10 @@ final class FanController: ObservableObject {
         sleepObserver = NSWorkspace.shared.notificationCenter.addObserver(
             forName: NSWorkspace.willSleepNotification, object: nil, queue: .main
         ) { [weak self] _ in
-            MainActor.assumeIsolated { self?.fell(back: nil) }
+            MainActor.assumeIsolated {
+                self?.request.drop()
+                self?.fell(back: nil)
+            }
         }
         wakeObserver = NSWorkspace.shared.notificationCenter.addObserver(
             forName: NSWorkspace.didWakeNotification, object: nil, queue: .main
@@ -103,13 +107,13 @@ final class FanController: ObservableObject {
     }
 
     func setMode(_ newMode: Mode, fans: [FanInfo]) {
-        guard newMode != mode else { return }
+        guard newMode != request.latest(shown: mode) else { return }
         switch newMode {
         case .auto:
             fell(back: nil)
             returnToAuto()
         case .max:
-            apply([.max], as: .max)
+            carryOut(request.choose(.max, commands: [.max]))
         case .manual:
             guard mayUseManual() else { return }
             // Each fan starts at its last chosen speed, or where it is spinning right now — so the
@@ -119,15 +123,16 @@ final class FanController: ObservableObject {
                 manualTargets[fan.index] = rpm
                 return .set(fan: fan.index, rpm: rpm)
             }
-            apply(commands, as: .manual)
+            carryOut(request.choose(.manual, commands: commands))
         }
     }
 
     /// The slider moved. Sent only on release (the view decides when), so a drag is one command.
     func setTarget(fan: Int, rpm: Double) {
         manualTargets[fan] = rpm
-        guard mode == .manual, mayUseManual() else { return }
-        apply([.set(fan: fan, rpm: rpm)], as: .manual)
+        // The slider stays on screen while a Max chosen after Manual is under way.
+        guard request.latest(shown: mode) == .manual, mayUseManual() else { return }
+        carryOut(request.adjust(fan: fan, rpm: rpm))
     }
 
     func installHelper() {
@@ -135,6 +140,7 @@ final class FanController: ObservableObject {
     }
 
     func uninstallHelper() {
+        request.drop()
         fell(back: nil)
         runInstaller(FanHelperInstaller.uninstall)
     }
@@ -160,23 +166,26 @@ final class FanController: ObservableObject {
         }
     }
 
-    /// `note` is shown under the control when the commands have been carried out.
-    private func apply(_ commands: [FanCommand], as newMode: Mode, note: String? = nil) {
-        underWay.append(newMode)
-        sendAll(commands) { [weak self] failure in
-            guard let self else { return }
-            if let index = self.underWay.firstIndex(of: newMode) { self.underWay.remove(at: index) }
-            if let failure {
-                self.fell(back: failure)
-                // A failed command already made the helper restore Auto; this just tells it so if the
-                // failure was on our side of the socket.
-                self.returnToAuto()
-            } else if self.passesHeatLimit(.applied(newMode)) {
-                self.mode = newMode
-                self.message = note
-                self.isAwaitingAuto = false
-                self.startPinging()
+    private func carryOut(_ step: FanModeRequest.Step) {
+        switch step {
+        case .wait:
+            break
+        case let .send(command):
+            send(command) { [weak self] answer in
+                guard let self else { return }
+                self.carryOut(self.request.answered(answer))
             }
+        case let .failed(reason):
+            fell(back: reason)
+            // A failed command already made the helper restore Auto; this just tells it so if the
+            // failure was on our side of the socket.
+            returnToAuto()
+        case let .applied(newMode, note):
+            guard passesHeatLimit(.applied(newMode)) else { return }
+            mode = newMode
+            message = note
+            isAwaitingAuto = false
+            startPinging()
         }
     }
 
@@ -189,6 +198,7 @@ final class FanController: ObservableObject {
     /// Carries out what the heat limit asks for; false when the caller must not go on.
     private func passesHeatLimit(_ event: FanHeatLimit.Event) -> Bool {
         let tooHot = FanHeatLimit.isTooHot(ProcessInfo.processInfo.thermalState)
+        let underWay = request.underWay.map { [$0] } ?? []
         switch FanHeatLimit.decide(event, shown: mode, underWay: underWay, tooHot: tooHot) {
         case .goOn:
             return true
@@ -198,7 +208,7 @@ final class FanController: ObservableObject {
             fell(back: FanHeatLimit.reason)
             returnToAuto()
         case .returnToMax:
-            apply([.max], as: .max, note: FanHeatLimit.reason)
+            carryOut(request.choose(.max, commands: [.max], note: FanHeatLimit.reason))
         case .leaveToMax:
             break
         }
@@ -215,6 +225,7 @@ final class FanController: ObservableObject {
     }
 
     private func returnToAuto() {
+        request.drop()
         send(.auto) { [weak self] result in
             // The user may have picked another mode while this was under way.
             guard let self, self.mode == .auto else { return }
@@ -267,26 +278,13 @@ final class FanController: ObservableObject {
 
     private var control: FanPingAnswer.Control {
         if mode != .auto { return .overriding }
-        if !underWay.isEmpty { return .applying }
+        if request.underWay != nil { return .applying }
         return isAwaitingAuto ? .awaitingAuto : .auto
     }
 
     private func send(_ command: FanCommand, completion: @escaping (Result<FanReply, HelperError>) -> Void) {
         connection.send(command) { result in
             DispatchQueue.main.async { MainActor.assumeIsolated { completion(result) } }
-        }
-    }
-
-    /// Sends in order and stops at the first failure, which is reported as a message.
-    private func sendAll(_ commands: [FanCommand], completion: @escaping (String?) -> Void) {
-        guard let first = commands.first else { return completion(nil) }
-        send(first) { [weak self] result in
-            switch result {
-            case .success(.ok): self?.sendAll(Array(commands.dropFirst()), completion: completion)
-            case let .success(.error(reason)): completion(reason)
-            case let .success(other): completion("Unexpected reply: \(other.line)")
-            case let .failure(reason): completion(reason.description)
-            }
         }
     }
 }
@@ -311,12 +309,22 @@ private final class HelperConnection: @unchecked Sendable {
     }
 
     private func exchange(_ command: FanCommand) -> Result<FanReply, HelperError> {
+        let wasOpen = fd >= 0
+        let result = exchangeOnce(command)
+        guard case let .failure(error) = result,
+              error.allowsRetry(of: command, socketWasOpen: wasOpen) else { return result }
+        return exchangeOnce(command)
+    }
+
+    private func exchangeOnce(_ command: FanCommand) -> Result<FanReply, HelperError> {
         if fd < 0, let error = connect() { return .failure(error) }
         let bytes = Array((command.line + "\n").utf8)
         let written = bytes.withUnsafeBufferPointer { Darwin.write(fd, $0.baseAddress, $0.count) }
         guard written == bytes.count else {
+            let isClosed = written < 0 && errno == EPIPE
             closeSocket()
-            return .failure(HelperError(description: "Lost the connection to the fan helper."))
+            return .failure(HelperError(description: "Lost the connection to the fan helper.",
+                                        isConnectionClosed: isClosed))
         }
         // Byte at a time is fine for replies a dozen bytes long, and it means nothing past the newline
         // is ever read into a buffer this side would then have to carry to the next exchange.
@@ -325,8 +333,11 @@ private final class HelperConnection: @unchecked Sendable {
         while true {
             let n = Darwin.read(fd, &byte, 1)
             guard n == 1 else {
+                // Not the timeout: a helper that hangs would only be waited for twice.
+                let isClosed = n == 0 || errno == ECONNRESET
                 closeSocket()
-                return .failure(HelperError(description: "The fan helper did not answer."))
+                return .failure(HelperError(description: "The fan helper did not answer.",
+                                            isConnectionClosed: isClosed))
             }
             if byte == UInt8(ascii: "\n") { break }
             line.append(byte)
