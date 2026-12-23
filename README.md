@@ -64,7 +64,8 @@ the typecheck command under [Development](#3-development).
 
 One always-visible **StatsBar** item is the hub: an at-a-glance row per metric, switches to show or hide the
 other items, and Launch at login. It can't be hidden, because it's where you turn the rest back on. (Launch
-at login also works the long way round: **System Settings → General → Login Items**.)
+at login also works the long way round: **System Settings → General → Login Items**. If you switch it on
+and macOS wants your approval, the hub says so and links to that page.)
 
 Six further menu-bar items are optional, each with its own popover:
 

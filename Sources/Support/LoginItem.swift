@@ -11,10 +11,18 @@ import Foundation
 import ServiceManagement
 
 enum LoginItem {
-    /// Whether the app is currently registered to launch at login.
-    static var isEnabled: Bool {
-        guard #available(macOS 13.0, *) else { return false }
-        return SMAppService.mainApp.status == .enabled
+    /// Whether the app is registered to launch at login, and whether it is registered but waiting for
+    /// the user to allow it in System Settings. One read for both, so they cannot disagree when the
+    /// approval arrives in between.
+    static var state: (isEnabled: Bool, needsApproval: Bool) {
+        guard #available(macOS 13.0, *) else { return (false, false) }
+        let status = SMAppService.mainApp.status
+        return (status == .enabled, status == .requiresApproval)
+    }
+
+    static func openSystemSettings() {
+        guard #available(macOS 13.0, *) else { return }
+        SMAppService.openSystemSettingsLoginItems()
     }
 
     /// Register or unregister the app as a login item. No-ops when already in the requested state,
