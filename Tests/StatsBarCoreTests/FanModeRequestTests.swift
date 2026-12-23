@@ -1,7 +1,8 @@
 // FanModeRequestTests.swift — the mode chosen last is the one the fans end up in.
 //
 // Every case here is a second choice made before the first one was answered. Getting it wrong shows as a
-// click that did nothing, or as a control in Manual with one fan still on Auto.
+// click that did nothing, or as a control in Manual with one fan still on Auto. The second also happens
+// when the helper lets go of the fans between two commands.
 
 import Testing
 @testable import StatsBarCore
@@ -12,18 +13,17 @@ struct FanModeRequestTests {
     private let slow0 = FanCommand.set(fan: 0, rpm: 1500)
     private let slow1 = FanCommand.set(fan: 1, rpm: 1600)
 
-    /// Manual for two fans, with the first command on its way.
+    /// Manual for two fans, with its commands on their way.
     private func manualUnderWay() -> FanModeRequest {
         var request = FanModeRequest()
-        #expect(request.choose(.manual, commands: [slow0, slow1]) == .send(slow0))
+        #expect(request.choose(.manual, commands: [slow0, slow1]) == .send([slow0, slow1]))
         return request
     }
 
-    @Test("commands go out one at a time, and the mode counts once all are answered")
+    @Test("the mode counts once its commands are answered")
     func inOrder() {
         var request = manualUnderWay()
         #expect(request.underWay == .manual)
-        #expect(request.answered(ok) == .send(slow1))
         #expect(request.answered(ok) == .applied(.manual, note: nil))
         #expect(request.underWay == nil)
     }
@@ -32,14 +32,14 @@ struct FanModeRequestTests {
     func autoDuringMax() {
         var request = FanModeRequest()
         #expect(request.latest(shown: .auto) == .auto)
-        #expect(request.choose(.max, commands: [.max]) == .send(.max))
+        #expect(request.choose(.max, commands: [.max]) == .send([.max]))
         #expect(request.latest(shown: .auto) == .max)
         request.drop()
         #expect(request.latest(shown: .auto) == .auto)
         #expect(request.answered(ok) == .wait)
     }
 
-    @Test("nothing of a Manual is sent after an Auto that came between its commands")
+    @Test("an Auto chosen while Manual is under way is not undone by the answer to Manual")
     func autoDuringManual() {
         var request = manualUnderWay()
         request.drop()
@@ -54,7 +54,7 @@ struct FanModeRequestTests {
     func maxDuringManual(late: Result<FanReply, HelperError>) {
         var request = manualUnderWay()
         #expect(request.choose(.max, commands: [.max]) == .wait)
-        #expect(request.answered(late) == .send(.max))
+        #expect(request.answered(late) == .send([.max]))
         #expect(request.answered(ok) == .applied(.max, note: nil))
     }
 
@@ -63,7 +63,7 @@ struct FanModeRequestTests {
         var request = manualUnderWay()
         request.drop()
         #expect(request.choose(.max, commands: [.max]) == .wait)
-        #expect(request.answered(ok) == .send(.max))
+        #expect(request.answered(ok) == .send([.max]))
     }
 
     @Test("a failure ends the request with its reason", arguments: [
@@ -76,25 +76,37 @@ struct FanModeRequestTests {
         #expect(request.answered(answer) == .failed(reason))
         #expect(request.underWay == nil)
         // The next choice does not wait for anything.
-        #expect(request.choose(.max, commands: [.max]) == .send(.max))
+        #expect(request.choose(.max, commands: [.max]) == .send([.max]))
     }
 
-    @Test("a slider moved during Manual replaces that fan's speed and keeps the other fan's command")
-    func sliderDuringManual() {
+    // MARK: - Manual is whole or not at all
+
+    @Test("a slider moved in Manual sends every fan, because the others may be on Auto by now")
+    func sliderSendsEveryFan() {
+        // Manual is in place, so nothing is under way; the helper may have restarted since.
         var request = FanModeRequest()
-        _ = request.choose(.manual, commands: [slow0, slow1, .set(fan: 2, rpm: 1700)])
-        #expect(request.adjust(fan: 1, rpm: 3000) == .wait)
-        #expect(request.answered(ok) == .send(.set(fan: 2, rpm: 1700)))
-        #expect(request.answered(ok) == .send(.set(fan: 1, rpm: 3000)))
+        #expect(request.chooseManual([1: 1600, 0: 3000]) == .send([.set(fan: 0, rpm: 3000), slow1]))
         #expect(request.answered(ok) == .applied(.manual, note: nil))
     }
 
-    @Test("a slider moved while another one is on its way does not hide that one's failure")
-    func twoSliders() {
+    @Test("a slider moved while Manual is under way sends every fan once more", arguments: [
+        Result<FanReply, HelperError>.success(.ok), .success(.error("refused")),
+        .failure(HelperError(description: "gone")),
+    ])
+    func sliderDuringManual(late: Result<FanReply, HelperError>) {
+        // Whether the older commands got through or returned the fans to Auto, the newer ones cover it.
+        var request = manualUnderWay()
+        #expect(request.chooseManual([0: 1500, 1: 3000]) == .wait)
+        #expect(request.answered(late) == .send([slow0, .set(fan: 1, rpm: 3000)]))
+        #expect(request.answered(ok) == .applied(.manual, note: nil))
+    }
+
+    @Test("a slider that fails ends Manual with the reason")
+    func sliderFails() {
         var request = FanModeRequest()
-        #expect(request.adjust(fan: 0, rpm: 3000) == .send(.set(fan: 0, rpm: 3000)))
-        #expect(request.adjust(fan: 1, rpm: 3000) == .wait)
-        #expect(request.answered(.success(.error("refused"))) == .failed("refused"))
+        _ = request.chooseManual([0: 3000, 1: 1600])
+        #expect(request.answered(.failure(HelperError(description: "gone"))) == .failed("gone"))
+        #expect(request.latest(shown: .auto) == .auto)
     }
 
     // MARK: - With the heat limit
@@ -108,7 +120,7 @@ struct FanModeRequestTests {
         var request = manualUnderWay()
         _ = request.choose(.max, commands: [.max])
         #expect(hot(.stateRead, shown: .manual, request) == .leaveToMax)
-        #expect(request.answered(ok) == .send(.max))
+        #expect(request.answered(ok) == .send([.max]))
         #expect(hot(.stateRead, shown: .manual, request) == .leaveToMax)
     }
 
@@ -127,7 +139,7 @@ struct FanModeRequestTests {
         _ = request.choose(.manual, commands: [slow0])
         #expect(request.answered(ok) == .applied(.manual, note: nil))
         #expect(hot(.applied(.manual), shown: .max, request) == .returnToMax)
-        #expect(request.choose(.max, commands: [.max], note: FanHeatLimit.reason) == .send(.max))
+        #expect(request.choose(.max, commands: [.max], note: FanHeatLimit.reason) == .send([.max]))
         #expect(request.answered(ok) == .applied(.max, note: FanHeatLimit.reason))
     }
 
@@ -136,7 +148,7 @@ struct FanModeRequestTests {
         var request = FanModeRequest()
         _ = request.choose(.max, commands: [.max], note: FanHeatLimit.reason)
         #expect(request.choose(.manual, commands: [slow0]) == .wait)
-        #expect(request.answered(ok) == .send(slow0))
+        #expect(request.answered(ok) == .send([slow0]))
         #expect(request.answered(ok) == .applied(.manual, note: nil))
     }
 }

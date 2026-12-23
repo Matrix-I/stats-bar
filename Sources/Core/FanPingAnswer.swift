@@ -46,7 +46,7 @@ enum FanPingAnswer: Equatable {
         case auto
         /// Auto, while the helper is known to be still returning a fan.
         case awaitingAuto
-        /// Auto, with the commands for Max or Manual under way.
+        /// The commands for Max or Manual are under way, whatever the control shows until then.
         case applying
         /// Max or Manual.
         case overriding
