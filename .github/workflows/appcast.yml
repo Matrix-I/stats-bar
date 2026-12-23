@@ -49,14 +49,9 @@ jobs:
       - name: No appcast PR already open
         run: scripts/release/check_no_open_appcast_pr.sh
 
-      - name: Cache Sparkle
-        uses: actions/cache@v6
-        with:
-          path: |
-            Frameworks
-            .sparkle-tools
-          key: sparkle-${{ hashFiles('fetch_sparkle.sh') }}
-
+      # Not cached, unlike ci.yml: the sign_update fetched here is handed the private key below. A cache is
+      # writable by any job that runs on main and its contents are not covered by the pinned hash, so a
+      # restored copy would skip the check. Downloading ~15 MB once per release keeps it.
       - name: Fetch Sparkle tools
         run: ./fetch_sparkle.sh
 
