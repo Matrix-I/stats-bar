@@ -4,7 +4,7 @@
 //   • dnsServers()        — resolver addresses the system is actually using (SCDynamicStore)
 //   • serviceName()       — the friendly name ("Wi-Fi") for a BSD interface (SCNetworkService)
 //   • addresses()         — MAC + IPv4 + IPv6 + up/running flags for one interface (getifaddrs)
-//   • counters()          — 64-bit rx/tx byte totals for one interface (sysctl NET_RT_IFLIST2)
+//   • counters()          — 64-bit rx/tx byte totals for one interface (sysctl IFMIB_IFDATA)
 // None of these need root.
 
 import Foundation
@@ -130,44 +130,27 @@ enum NetworkInterface {
         return s.split(separator: "%").first.map(String.init) ?? s
     }
 
-    // MARK: Byte counters (sysctl NET_RT_IFLIST2 → if_data64)
+    // MARK: Byte counters (sysctl IFMIB_IFDATA → if_data64)
 
     struct Counters { var rxBytes: UInt64; var txBytes: UInt64 }
 
-    /// 64-bit cumulative rx/tx byte counters for one interface, read from the routing socket's
-    /// interface list (NET_RT_IFLIST2 yields `if_data64`). getifaddrs' AF_LINK entry also carries
-    /// counters, but only the 32-bit `if_data` variant, which wraps every 4 GB — useless for a
-    /// running total on a busy link. Returns nil if the interface isn't found.
+    /// 64-bit cumulative rx/tx byte counters for one interface, from the interface MIB, which is where
+    /// `netstat -ib` gets the same figures. Returns nil if the interface isn't found.
+    ///
+    /// Not from the routing socket's NET_RT_IFLIST2, although it hands out the same `if_data64`:
+    /// measured on macOS 27, its byte counts were the real ones modulo 2^32 and rounded to 1 KiB
+    /// (en1 read 4188742656 there while IFMIB_IFDATA and netstat read 8483710554). ThroughputTracker
+    /// takes a counter that drops for an interface restart, so both session totals went back to 0 at
+    /// every 4 GB. It is not kept as a fallback either: one sample of it among samples from here is a
+    /// drop or a multi-gigabyte jump, which is worse than the tick without a sample that nil gives.
     static func counters(for bsd: String) -> Counters? {
-        var mib: [Int32] = [CTL_NET, PF_ROUTE, 0, 0, NET_RT_IFLIST2, 0]
-        var len = 0
-        guard sysctl(&mib, 6, nil, &len, nil, 0) == 0, len > 0 else { return nil }
-        var buf = [UInt8](repeating: 0, count: len)
-        guard sysctl(&mib, 6, &buf, &len, nil, 0) == 0 else { return nil }
-
-        var result: Counters?
-        buf.withUnsafeBytes { raw in
-            guard let base = raw.baseAddress else { return }
-            var offset = 0
-            while offset + MemoryLayout<if_msghdr>.size <= len {
-                let hdr = base.advanced(by: offset).assumingMemoryBound(to: if_msghdr.self).pointee
-                let msglen = Int(hdr.ifm_msglen)
-                if msglen <= 0 { break }
-                // if_msghdr and if_msghdr2 share their leading fields, so ifm_type/ifm_msglen read
-                // fine from the smaller struct; only RTM_IFINFO2 records are the full if_msghdr2.
-                if Int32(hdr.ifm_type) == RTM_IFINFO2 {
-                    let msg2 = base.advanced(by: offset).assumingMemoryBound(to: if_msghdr2.self).pointee
-                    var nameBuf = [CChar](repeating: 0, count: Int(IFNAMSIZ))
-                    if if_indextoname(UInt32(msg2.ifm_index), &nameBuf) != nil,
-                       String(cString: nameBuf) == bsd {
-                        result = Counters(rxBytes: msg2.ifm_data.ifi_ibytes,
-                                          txBytes: msg2.ifm_data.ifi_obytes)
-                        return
-                    }
-                }
-                offset += msglen
-            }
-        }
-        return result
+        let index = if_nametoindex(bsd)
+        guard index != 0 else { return nil }
+        var mib: [Int32] = [CTL_NET, PF_LINK, NETLINK_GENERIC, IFMIB_IFDATA, Int32(index), IFDATA_GENERAL]
+        var data = ifmibdata()
+        var len = MemoryLayout<ifmibdata>.size
+        // Fails with ENOENT if the interface went away after the name lookup.
+        guard sysctl(&mib, 6, &data, &len, nil, 0) == 0 else { return nil }
+        return Counters(rxBytes: data.ifmd_data.ifi_ibytes, txBytes: data.ifmd_data.ifi_obytes)
     }
 }
