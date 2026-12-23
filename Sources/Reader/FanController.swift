@@ -311,12 +311,22 @@ private final class HelperConnection: @unchecked Sendable {
     }
 
     private func exchange(_ command: FanCommand) -> Result<FanReply, HelperError> {
+        let wasOpen = fd >= 0
+        let result = exchangeOnce(command)
+        guard case let .failure(error) = result,
+              error.allowsRetry(of: command, socketWasOpen: wasOpen) else { return result }
+        return exchangeOnce(command)
+    }
+
+    private func exchangeOnce(_ command: FanCommand) -> Result<FanReply, HelperError> {
         if fd < 0, let error = connect() { return .failure(error) }
         let bytes = Array((command.line + "\n").utf8)
         let written = bytes.withUnsafeBufferPointer { Darwin.write(fd, $0.baseAddress, $0.count) }
         guard written == bytes.count else {
+            let isClosed = written < 0 && errno == EPIPE
             closeSocket()
-            return .failure(HelperError(description: "Lost the connection to the fan helper."))
+            return .failure(HelperError(description: "Lost the connection to the fan helper.",
+                                        isConnectionClosed: isClosed))
         }
         // Byte at a time is fine for replies a dozen bytes long, and it means nothing past the newline
         // is ever read into a buffer this side would then have to carry to the next exchange.
@@ -325,8 +335,11 @@ private final class HelperConnection: @unchecked Sendable {
         while true {
             let n = Darwin.read(fd, &byte, 1)
             guard n == 1 else {
+                // Not the timeout: a helper that hangs would only be waited for twice.
+                let isClosed = n == 0 || errno == ECONNRESET
                 closeSocket()
-                return .failure(HelperError(description: "The fan helper did not answer."))
+                return .failure(HelperError(description: "The fan helper did not answer.",
+                                            isConnectionClosed: isClosed))
             }
             if byte == UInt8(ascii: "\n") { break }
             line.append(byte)
