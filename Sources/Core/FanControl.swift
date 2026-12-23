@@ -123,10 +123,25 @@ enum FanProtocol {
     /// socket from a previous boot cannot be mistaken for a live helper.
     static let socketPath = "/var/run/statsbar-fan.sock"
 
-    /// The reply to a `ping` when no fan is overridden. The app only pings while it believes one is,
-    /// so this means the helper handed the fans back on its own (the watchdog fired, or the Mac slept)
-    /// and the app's mode control is stale.
+    /// The reply to a `ping` when no fan is overridden and none is still being returned. To an app that
+    /// shows Max or Manual it means the helper handed the fans back on its own (the watchdog fired, or
+    /// the Mac slept) and the mode control is stale; to one that shows Auto, that Auto is the truth.
     static let notOverridden = "fans are back under automatic control"
+
+    /// How the helper's message starts when a return to Auto is not complete. It can follow the reason
+    /// a command failed, as a second sentence.
+    static let stillReturning = "Still trying to return the fans to automatic control: "
+
+    /// Between that reason and the note.
+    static let noteSeparator = ". "
+
+    /// `message` without the part that says so, for when the return has completed since; nil when
+    /// nothing else was in it.
+    static func withoutReturnNote(_ message: String?) -> String? {
+        guard let message, let note = message.range(of: stillReturning) else { return message }
+        let cause = message[..<note.lowerBound]
+        return cause.isEmpty ? nil : String(cause.dropLast(noteSeparator.count))
+    }
 }
 
 enum FanTarget {

@@ -5,7 +5,14 @@
 // when this connection closes, when pings stop, and when the Mac sleeps (see Helper/main.swift). This
 // class only has to keep its picture of the mode honest: every failure — a command refused, the helper
 // gone, a ping answered with "back under automatic control" — snaps the control to Auto, because Auto
-// is what the fans are actually doing by then.
+// is what the fans are actually doing by then. The one exception is a fan the SMC refuses to take back:
+// the helper answers `auto` with an error and keeps trying, and the reason stays under the control
+// until a ping says that it worked. The app also asks once after wake and when the popover opens, since
+// the refusal may have happened while it was not listening. FanPingAnswer decides what each answer means.
+//
+// One thing the helper cannot see is a user who set the fans low and forgot them, because this class
+// keeps the pings going. So Manual ends here when macOS reports that the Mac is too hot (FanHeatLimit).
+// This class exists for as long as the app runs, whichever menu bar items and popovers are open.
 //
 // Socket I/O happens on a serial background queue (HelperConnection below). Commands are a few bytes
 // each way to a local process, but a blocked read on the main thread would freeze the menu bar, and a
@@ -16,7 +23,7 @@ import Foundation
 
 @MainActor
 final class FanController: ObservableObject {
-    enum Mode: Equatable { case auto, max, manual }
+    typealias Mode = FanMode
 
     enum HelperState: Equatable {
         case unknown
@@ -38,7 +45,13 @@ final class FanController: ObservableObject {
 
     private let connection = HelperConnection()
     private var pingTimer: Timer?
+    /// The control shows Auto but the helper has not managed to return every fan yet.
+    private var isAwaitingAuto = false
+    /// Max or Manual whose commands are not all answered yet; `mode` changes only when they are.
+    private var underWay: [Mode] = []
     private var sleepObserver: NSObjectProtocol?
+    private var wakeObserver: NSObjectProtocol?
+    private var thermalObserver: NSObjectProtocol?
 
     init() {
         // The helper restores Auto before the Mac sleeps; this just makes the control agree on wake
@@ -48,6 +61,24 @@ final class FanController: ObservableObject {
         ) { [weak self] _ in
             MainActor.assumeIsolated { self?.fell(back: nil) }
         }
+        wakeObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didWakeNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                // A change while asleep may never be announced.
+                self?.readThermalState()
+                // Not ready means fan control was never used since launch, so nothing is outstanding here.
+                guard let self, self.helper == .ready else { return }
+                self.checkAuto()
+            }
+        }
+        thermalObserver = NotificationCenter.default.addObserver(
+            forName: ProcessInfo.thermalStateDidChangeNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.readThermalState() }
+        }
+        // macOS announces changes only to a process that has read the state once.
+        readThermalState()
     }
 
     /// Re-derives the helper state. Called when the popover opens; cheap enough to do every time.
@@ -61,7 +92,9 @@ final class FanController: ObservableObject {
         send(.version) { [weak self] result in
             guard let self else { return }
             switch result {
-            case .success(.version(FanProtocol.version)): self.helper = .ready
+            case .success(.version(FanProtocol.version)):
+                self.helper = .ready
+                self.checkAuto()
             case .success(.version): self.helper = .needsUpdate
             case .success: self.helper = .unavailable("The fan helper gave an unexpected reply.")
             case let .failure(reason): self.helper = .unavailable(reason.description)
@@ -74,10 +107,11 @@ final class FanController: ObservableObject {
         switch newMode {
         case .auto:
             fell(back: nil)
-            send(.auto) { _ in }
+            returnToAuto()
         case .max:
             apply([.max], as: .max)
         case .manual:
+            guard mayUseManual() else { return }
             // Each fan starts at its last chosen speed, or where it is spinning right now — so the
             // switch to Manual is silent rather than a lurch to some default.
             let commands = fans.map { fan -> FanCommand in
@@ -92,7 +126,7 @@ final class FanController: ObservableObject {
     /// The slider moved. Sent only on release (the view decides when), so a drag is one command.
     func setTarget(fan: Int, rpm: Double) {
         manualTargets[fan] = rpm
-        guard mode == .manual else { return }
+        guard mode == .manual, mayUseManual() else { return }
         apply([.set(fan: fan, rpm: rpm)], as: .manual)
     }
 
@@ -126,46 +160,115 @@ final class FanController: ObservableObject {
         }
     }
 
-    private func apply(_ commands: [FanCommand], as newMode: Mode) {
+    /// `note` is shown under the control when the commands have been carried out.
+    private func apply(_ commands: [FanCommand], as newMode: Mode, note: String? = nil) {
+        underWay.append(newMode)
         sendAll(commands) { [weak self] failure in
             guard let self else { return }
+            if let index = self.underWay.firstIndex(of: newMode) { self.underWay.remove(at: index) }
             if let failure {
                 self.fell(back: failure)
                 // A failed command already made the helper restore Auto; this just tells it so if the
                 // failure was on our side of the socket.
-                self.send(.auto) { _ in }
-            } else {
+                self.returnToAuto()
+            } else if self.passesHeatLimit(.applied(newMode)) {
                 self.mode = newMode
-                self.message = nil
+                self.message = note
+                self.isAwaitingAuto = false
                 self.startPinging()
             }
         }
+    }
+
+    private func readThermalState() {
+        _ = passesHeatLimit(.stateRead)
+    }
+
+    private func mayUseManual() -> Bool { passesHeatLimit(.wanted(.manual)) }
+
+    /// Carries out what the heat limit asks for; false when the caller must not go on.
+    private func passesHeatLimit(_ event: FanHeatLimit.Event) -> Bool {
+        let tooHot = FanHeatLimit.isTooHot(ProcessInfo.processInfo.thermalState)
+        switch FanHeatLimit.decide(event, shown: mode, underWay: underWay, tooHot: tooHot) {
+        case .goOn:
+            return true
+        case .refuse:
+            message = FanProtocol.replacingReason(of: message, with: FanHeatLimit.reason)
+        case .returnToAuto:
+            fell(back: FanHeatLimit.reason)
+            returnToAuto()
+        case .returnToMax:
+            apply([.max], as: .max, note: FanHeatLimit.reason)
+        case .leaveToMax:
+            break
+        }
+        return false
     }
 
     /// The control goes to Auto, with an optional reason shown under it.
     private func fell(back reason: String?) {
         mode = .auto
         message = reason
+        isAwaitingAuto = false
         pingTimer?.invalidate()
         pingTimer = nil
+    }
+
+    private func returnToAuto() {
+        send(.auto) { [weak self] result in
+            // The user may have picked another mode while this was under way.
+            guard let self, self.mode == .auto else { return }
+            switch result {
+            case .success(.ok): self.fell(back: FanProtocol.withoutReturnNote(self.message))
+            case let .success(.error(reason)): self.awaitAuto(FanProtocol.adding(note: reason, to: self.message))
+            case let .success(other): self.message = "Unexpected reply: \(other.line)"
+            // A lost connection makes the helper restore Auto by itself. Whatever failed before this
+            // says more than that does, so it keeps the line.
+            case let .failure(reason): self.message = self.message ?? reason.description
+            }
+        }
+    }
+
+    /// A fan has not gone back yet. The pings go on, so that the message leaves when the fan does.
+    private func awaitAuto(_ text: String) {
+        fell(back: text)
+        isAwaitingAuto = true
+        startPinging()
+    }
+
+    /// Asks whether a control that shows Auto is right. Max, Manual and a known refusal have the timer.
+    private func checkAuto() {
+        guard mode == .auto, !isAwaitingAuto else { return }
+        ping()
     }
 
     private func startPinging() {
         guard pingTimer == nil else { return }
         pingTimer = Timer.scheduledTimer(withTimeInterval: FanControlTiming.pingInterval, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated {
-                self?.send(.ping) { result in
-                    guard let self, self.mode != .auto else { return }
-                    switch result {
-                    case .success(.ok): break
-                    case .success(.error(FanProtocol.notOverridden)):
-                        self.fell(back: "The fans went back to automatic control.")
-                    case let .success(other): self.fell(back: "Unexpected reply: \(other.line)")
-                    case let .failure(reason): self.fell(back: reason.description)
-                    }
-                }
+                // Not only on the notification: this timer is what would keep a forgotten Manual alive.
+                self?.readThermalState()
+                self?.ping()
             }
         }
+    }
+
+    private func ping() {
+        send(.ping) { [weak self] answer in
+            guard let self else { return }
+            switch FanPingAnswer.decide(answer, control: self.control, message: self.message) {
+            case .nothing: break
+            case let .fellBack(reason): self.fell(back: reason)
+            case let .stillReturning(text): self.awaitAuto(text)
+            case .sendAuto: self.returnToAuto()
+            }
+        }
+    }
+
+    private var control: FanPingAnswer.Control {
+        if mode != .auto { return .overriding }
+        if !underWay.isEmpty { return .applying }
+        return isAwaitingAuto ? .awaitingAuto : .auto
     }
 
     private func send(_ command: FanCommand, completion: @escaping (Result<FanReply, HelperError>) -> Void) {
@@ -186,10 +289,6 @@ final class FanController: ObservableObject {
             }
         }
     }
-}
-
-struct HelperError: Error, CustomStringConvertible, Equatable {
-    let description: String
 }
 
 /// The socket, touched only on its own serial queue. Kept open between commands: the helper treats
@@ -245,8 +344,9 @@ private final class HelperConnection: @unchecked Sendable {
     private func connect() -> HelperError? {
         let s = socket(AF_UNIX, SOCK_STREAM, 0)
         guard s >= 0 else { return HelperError(description: "Could not create a socket.") }
-        // Two seconds each way: a SMC write with its retries takes at most ~0.5 s per fan, so anything
-        // slower is a helper that is not going to answer.
+        // Two seconds each way: the helper's retries pause for at most 0.9 s per command, however many
+        // fans there are (0.45 s for the targets, as much again to undo them), so anything slower is a
+        // helper that is not going to answer.
         var timeout = timeval(tv_sec: 2, tv_usec: 0)
         setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))
         setsockopt(s, SOL_SOCKET, SO_SNDTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))

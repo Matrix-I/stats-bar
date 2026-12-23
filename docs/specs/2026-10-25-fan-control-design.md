@@ -19,7 +19,8 @@ Out of scope: temperature → RPM curves, per-fan modes, remembering a manual se
   - **Max** drives every fan to its own ceiling, `F<n>Mx` (5,779 and 6,241 rpm on the M1 Pro this was
     designed on — the two differ, which is why "max" is per fan and not a single number).
   - **Manual** adds a slider to each `FanRow`, ranging over that fan's own `F<n>Mn…F<n>Mx`. A command is
-    sent when the slider is released, not on every drag tick.
+    sent when the slider is released, not on every drag tick. Manual ends when the Mac gets too hot, and
+    cannot be chosen until it has cooled down (see "Heat limit").
 - The existing rows (actual RPM, range bar, percentage, `→ target` while ramping) are unchanged and keep
   reading live values, so the user sees the fan converge on what they asked for.
 - Until the helper is installed the segmented control is replaced by an **"Enable fan control…"**
@@ -56,8 +57,9 @@ helper so the two cannot drift.
 ### 2. `Helper/` — `local.statsbar.fanhelper`, runs as root
 
 A separate directory so `build_app.sh`'s `find Sources` does not pull it into the app module.
-`build_app.sh` gains a second `swiftc -O` over `Helper/*.swift` plus `Sources/Core/FanControl.swift`,
-places the binary in `StatsBar.app/Contents/Resources/`, and signs it with the same identity as the app.
+`build_app.sh` gains a second `swiftc -O` over `Helper/*.swift` plus `Sources/Core/FanControl.swift`
+and `Sources/Core/Fans.swift` (the helper's own state, in Core so that the tests can reach it), places
+the binary in `StatsBar.app/Contents/Resources/`, and signs it with the same identity as the app.
 
 - **SMC access.** Its own small reader/writer (`SMC_CMD_READ_KEYINFO`, `READ_BYTES`, `WRITE_BYTES = 6`).
   The app's `SMC` is `@MainActor`, read-only and tied to the app module, so it is not shared.
@@ -72,8 +74,10 @@ places the binary in `StatsBar.app/Contents/Resources/`, and signs it with the s
   `getpeereid` against that uid, so another account on the Mac cannot drive the fans. One client at a
   time; a second connection is refused.
 - **Protocol.** Line-based, one `FanCommand` per line, one `FanReply` per line back. `ping` answers
-  `ok` while a fan is overridden and an error otherwise; the app only pings while it believes a fan is
-  overridden, so that error is how it learns the helper restored Auto on its own.
+  `ok` while the helper holds a fan for the app, and otherwise one of two errors: the fixed "fans are
+  back under automatic control", or "Still trying to return the fans…" with the reason while a fan
+  refuses to go back. The app pings while it shows Max or Manual or knows of such a refusal, and once
+  after wake and after each successful `version`.
 - **Startup.** The helper restores Auto as soon as it starts, in case a previous instance died with
   fans in manual mode and launchd's `KeepAlive` is restarting it.
 
@@ -81,8 +85,9 @@ places the binary in `StatsBar.app/Contents/Resources/`, and signs it with the s
 
 An `ObservableObject` owning the socket connection and the current mode (`auto`, `max`,
 `manual([Int: Double])`). It sends commands off the main thread and publishes the result. While the
-mode is not Auto it sends `ping` every 2 s. It also exposes the helper state (`notInstalled`,
-`outdated`, `ready`) that the view uses to pick the button or the segmented control.
+mode is not Auto, or a fan is known to be still going back, it sends `ping` every 2 s; in a plain Auto
+it asks once after wake and after each successful `version`. It also exposes the helper state
+(`notInstalled`, `outdated`, `ready`) that the view uses to pick the button or the segmented control.
 
 ### 4. `Sources/Support/FanHelperInstaller.swift`
 
@@ -118,6 +123,19 @@ The helper returns all fans to Auto when any of these happens:
 - the helper receives `SIGTERM` (uninstall, `launchctl bootout`, shutdown).
 
 The app additionally sends `auto` on `applicationWillTerminate`, but nothing depends on it.
+
+## Heat limit
+
+A fan set to its minimum and forgotten would stay slow under full load: the app is alive, so its pings
+keep the watchdog quiet. The app therefore ends Manual when `ProcessInfo.thermalState` is serious or
+critical, and says so under the control.
+
+- Max is not limited. It is the strongest cooling, and going back to Auto would make a hot Mac hotter.
+- Choosing Manual or moving a slider while the Mac is that hot is refused for the same reason, and so is
+  a Manual whose commands are answered only once the Mac is that hot.
+- The control stays on Auto once the Mac has cooled down; the user chooses Manual again.
+- The state is read on `thermalStateDidChangeNotification`, after wake and with every `ping`. The app
+  decides (`Sources/Core/FanHeatLimit.swift`); the helper and the protocol know nothing of it.
 
 ## Testing and verification
 

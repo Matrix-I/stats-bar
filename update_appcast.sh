@@ -42,8 +42,12 @@ APPCAST="appcast.xml"
 fail() { echo "❌ $1" >&2; exit 1; }
 
 [ -f "$DMG" ] || fail "DMG not found: $DMG  (the version argument is gone — pass only the DMG path)"
-[ -x ".sparkle-tools/sign_update" ] || fail ".sparkle-tools/sign_update missing — run ./fetch_sparkle.sh"
-[ -x ".sparkle-tools/generate_keys" ] || fail ".sparkle-tools/generate_keys missing — run ./fetch_sparkle.sh"
+# The tools below are handed the Sparkle private key, so being executable is not enough: a checkout vendored
+# before fetch_sparkle.sh checked a hash, or before a version bump, still holds ones that were never checked
+# against the pin. This replaces those, and does nothing when the pinned release is already there.
+./fetch_sparkle.sh || fail "the pinned Sparkle tools are not available (reason above) — nothing was signed"
+[ -x ".sparkle-tools/sign_update" ] || fail ".sparkle-tools/sign_update still missing after ./fetch_sparkle.sh"
+[ -x ".sparkle-tools/generate_keys" ] || fail ".sparkle-tools/generate_keys still missing after ./fetch_sparkle.sh"
 # Checked here rather than at the point of use: down there a missing xmllint is indistinguishable from
 # malformed XML, so the script would reject a perfectly good splice and blame the file for it.
 command -v xmllint >/dev/null || fail "xmllint not found — it is what proves the spliced feed still parses"

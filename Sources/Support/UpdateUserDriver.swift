@@ -12,7 +12,9 @@
 // hands us completion blocks (reply / acknowledgement / cancellation) that MUST each be invoked
 // exactly once or the updater stalls, so the driver funnels every "user closed / cancelled" path
 // through `dismissByUser()`, which calls whichever block the current phase installed and then clears
-// it. The protocol is main-actor (NS_SWIFT_UI_ACTOR), so the whole driver is @MainActor.
+// it. A scheduled check that finds something arms nothing: it is answered at once and only marked on
+// the hub (see Core/UpdateAnnouncement). The protocol is main-actor (NS_SWIFT_UI_ACTOR), so the whole
+// driver is @MainActor.
 
 import SwiftUI
 import AppKit
@@ -24,7 +26,7 @@ import Sparkle
 /// (after wiring the button closures below), so a phase change is what re-renders the view.
 enum UpdatePhase {
     case checking
-    case available(current: String, latest: String)
+    case available(current: String, latest: String, canSkip: Bool)
     case upToDate(current: String)
     case downloading(fraction: Double?)   // nil ⇒ indeterminate (length not yet known)
     case installing
@@ -40,6 +42,7 @@ final class UpdateViewModel: ObservableObject {
     @Published var phase: UpdatePhase = .checking
     var onInstall: () -> Void = {}
     var onDismiss: () -> Void = {}
+    var onSkip: () -> Void = {}
     var onShowNotes: (() -> Void)?
 }
 
@@ -95,7 +98,7 @@ private struct UpdateWindowView: View {
             buttons
         }
         .padding(24)
-        .frame(width: 380)
+        .frame(width: 420)   // four buttons, when a skippable update is shown
         .fixedSize(horizontal: false, vertical: true)
     }
 
@@ -108,7 +111,7 @@ private struct UpdateWindowView: View {
                 Text("Checking for updates…").font(.system(size: 14, weight: .medium))
             }
 
-        case let .available(current, latest):
+        case let .available(current, latest, _):
             HStack(alignment: .top, spacing: 16) {
                 appIcon
                 VStack(alignment: .leading, spacing: 12) {
@@ -162,9 +165,12 @@ private struct UpdateWindowView: View {
     @ViewBuilder
     private var buttons: some View {
         switch model.phase {
-        case .available:
+        case let .available(_, _, canSkip):
             HStack {
                 Button("Close") { model.onDismiss() }
+                if canSkip {
+                    Button("Skip this version") { model.onSkip() }
+                }
                 Spacer()
                 if let showNotes = model.onShowNotes {
                     Button("Changelog") { showNotes() }
@@ -224,6 +230,12 @@ final class SimpleUpdateUserDriver: NSObject, SPUUserDriver {
     // checks must stay silent when there's nothing new.
     private var userInitiated = false
 
+    /// What the hub marks. Kept in memory only: a relaunch forgets it until the next scheduled check.
+    private(set) var announced: AnnouncedUpdate? {
+        didSet { if announced != oldValue { onAnnouncedChange?(announced) } }
+    }
+    var onAnnouncedChange: ((AnnouncedUpdate?) -> Void)?
+
     private var expectedLength: UInt64 = 0
     private var receivedLength: UInt64 = 0
 
@@ -273,11 +285,26 @@ final class SimpleUpdateUserDriver: NSObject, SPUUserDriver {
 
     func showUpdateFound(with appcastItem: SUAppcastItem, state: SPUUserUpdateState,
                          reply: @escaping (SPUUserUpdateChoice) -> Void) {
-        // An information-only update carries no installable enclosure; Sparkle's SPUUserDriver contract
-        // forbids replying .install for it. Point the user at its info page (only on a check they
-        // started — a background check stays silent) and dismiss, instead of offering an Install button.
-        if appcastItem.isInformationOnlyUpdate {
-            if userInitiated, let info = appcastItem.infoURL { NSWorkspace.shared.open(info) }
+        // Taken from `state`, not from showUserInitiatedUpdateCheck having run: an update resumed
+        // from an earlier session can arrive here without it.
+        userInitiated = state.userInitiated
+        let update = AnnouncedUpdate(version: "v" + appcastItem.displayVersionString,
+                                     isCritical: appcastItem.isCriticalUpdate)
+        let result = UpdateCheckResult.found(update, informationOnly: appcastItem.isInformationOnlyUpdate)
+        announced = announcedUpdate(after: result, userInitiated: userInitiated, current: announced)
+
+        switch updatePresentation(of: result, userInitiated: userInitiated) {
+        case .window:
+            break
+        case .infoPage:
+            // An information-only update carries no installable enclosure; Sparkle's SPUUserDriver
+            // contract forbids replying .install for it. Point the user at its info page instead.
+            if let info = appcastItem.infoURL { NSWorkspace.shared.open(info) }
+            reply(.dismiss)
+            return
+        case .quiet, .nothing:
+            // .dismiss at every stage: a downloaded update is kept, and one already installing still
+            // installs on quit. Holding the block instead would end scheduled checks until a click.
             reply(.dismiss)
             return
         }
@@ -291,9 +318,17 @@ final class SimpleUpdateUserDriver: NSObject, SPUUserDriver {
             self.window.model.phase = .downloading(fraction: nil)   // bridge the gap until Sparkle reports progress
             reply(.install)
         }
+        window.model.onSkip = { [weak self] in
+            guard let self, let reply = self.updateReply else { return }
+            self.updateReply = nil
+            self.announced = nil
+            self.window.hide()
+            reply(.skip)
+        }
         window.model.onDismiss = { [weak self] in self?.dismissByUser() }
         window.model.onShowNotes = notesURL.map { url in { NSWorkspace.shared.open(url) } }
-        window.model.phase = .available(current: currentVersion, latest: "v" + appcastItem.displayVersionString)
+        window.model.phase = .available(current: currentVersion, latest: update.version,
+                                        canSkip: update.allowsSkip)
         window.show()
     }
 
@@ -306,7 +341,10 @@ final class SimpleUpdateUserDriver: NSObject, SPUUserDriver {
     }
 
     func showUpdateNotFoundWithError(_ error: Error, acknowledgement: @escaping () -> Void) {
-        guard userInitiated else { acknowledgement(); return }   // stay silent for background checks
+        guard updatePresentation(of: .notFound, userInitiated: userInitiated) == .window else {
+            acknowledgement()
+            return
+        }
         clearHandlers()
         self.acknowledgement = acknowledgement
         window.model.onDismiss = { [weak self] in self?.dismissByUser() }
@@ -384,5 +422,15 @@ final class SimpleUpdateUserDriver: NSObject, SPUUserDriver {
         clearHandlers()
         userInitiated = false
         window.hide()
+    }
+}
+
+// MARK: - Updater delegate
+
+extension SimpleUpdateUserDriver: SPUUpdaterDelegate {
+    /// The only report of a scheduled check finding nothing: the user driver is not told, so a
+    /// withdrawn release would keep its mark. Fetch errors go elsewhere and leave the mark alone.
+    func updaterDidNotFindUpdate(_ updater: SPUUpdater, error: Error) {
+        announced = announcedUpdate(after: .notFound, userInitiated: userInitiated, current: announced)
     }
 }

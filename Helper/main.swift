@@ -16,6 +16,9 @@
 //   - this process starts — a previous instance may have died with fans in manual mode, and launchd's
 //     KeepAlive restart is the first chance to undo that.
 //
+// A fan the SMC refuses to take back is not forgotten: the watchdog timer tries it again every second,
+// app or no app, until it gives in (see Fans in Sources/Core, which holds all of that state).
+//
 // Only one user may connect: the uid passed as `--uid`, which the installer sets to the user who
 // installed it. The socket file is chowned to that user and 0600, and every connection's peer is
 // checked with getpeereid as well, so another account on the same Mac cannot drive the fans.
@@ -23,6 +26,10 @@
 import Foundation
 import IOKit
 import IOKit.pwr_mgt
+
+func log(_ message: String) {
+    FileHandle.standardError.write(Data("\(Date()) \(message)\n".utf8))
+}
 
 guard let uidIndex = CommandLine.arguments.firstIndex(of: "--uid"),
       uidIndex + 1 < CommandLine.arguments.count,
@@ -41,7 +48,7 @@ guard smc.isAvailable else {
     log("AppleSMC is unavailable")
     exit(69)
 }
-let fans = Fans(smc: smc)
+let fans = Fans(smc: smc, pause: { usleep(UInt32($0 * 1_000_000)) }, log: log)
 
 // MARK: - Client connection
 
@@ -80,37 +87,13 @@ final class Client {
             let line = String(decoding: buffer[buffer.startIndex..<newline], as: UTF8.self)
             buffer.removeSubrange(buffer.startIndex...newline)
             lastSeen = Date()
-            reply(handle(line))
+            reply(fans.reply(to: line))
         }
     }
 
     private func reply(_ r: FanReply) {
         let bytes = Array((r.line + "\n").utf8)
         _ = bytes.withUnsafeBufferPointer { write(fd, $0.baseAddress, $0.count) }
-    }
-}
-
-func handle(_ line: String) -> FanReply {
-    guard let command = FanCommand(line: line) else { return .error("unknown command") }
-    do {
-        switch command {
-        case .version:
-            return .version(FanProtocol.version)
-        case .ping:
-            return fans.overridden.isEmpty ? .error(FanProtocol.notOverridden) : .ok
-        case let .set(fan, rpm):
-            try fans.set(fan: fan, rpm: rpm)
-        case .max:
-            try fans.driveAllToMax()
-        case .auto:
-            fans.restoreAuto()
-        }
-        return .ok
-    } catch {
-        // A half-applied override is worse than none: hand everything back before reporting.
-        fans.restoreAuto()
-        log("\(line): \(error)")
-        return .error(String(describing: error))
     }
 }
 
@@ -181,11 +164,7 @@ acceptSource.resume()
 let watchdog = DispatchSource.makeTimerSource(queue: queue)
 watchdog.schedule(deadline: .now() + 1, repeating: 1)
 watchdog.setEventHandler {
-    guard !fans.overridden.isEmpty, let c = client else { return }
-    if Date().timeIntervalSince(c.lastSeen) > FanControlTiming.watchdog {
-        log("no ping for \(Int(FanControlTiming.watchdog)) s — restoring automatic control")
-        fans.restoreAuto()
-    }
+    fans.tick(silence: client.map { Date().timeIntervalSince($0.lastSeen) })
 }
 watchdog.resume()
 
@@ -232,6 +211,6 @@ termSource.resume()
 
 queue.async {
     fans.restoreAuto()
-    log("started, protocol \(FanProtocol.version), \(fans.count) fan(s), serving uid \(allowedUID)")
+    log("started, protocol \(FanProtocol.version), \(fans.count.map(String.init) ?? "unknown number of") fan(s), serving uid \(allowedUID)")
 }
 dispatchMain()
