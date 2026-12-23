@@ -10,6 +10,16 @@ import Foundation
 /// The helper could not be asked, as opposed to its answering with an error.
 struct HelperError: Error, CustomStringConvertible, Equatable {
     let description: String
+    /// The helper's end of the socket is closed, as opposed to a helper that is there and silent.
+    var isConnectionClosed = false
+
+    /// Whether to connect and send `command` once more. A socket left open from before a restart of the
+    /// helper fails like this once, with a healthy helper waiting behind it. Only for `version`: after
+    /// the restart the fans are on Auto, and a `set` sent again would change one of them behind a control
+    /// that has not heard of that yet.
+    func allowsRetry(of command: FanCommand, socketWasOpen: Bool) -> Bool {
+        isConnectionClosed && socketWasOpen && command == .version
+    }
 }
 
 extension FanProtocol {
