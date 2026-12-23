@@ -66,8 +66,8 @@ struct BatteryDetailView: View {
 
     // Read by TemperatureAlerter (same key, same default) to decide whether to warn on a hot iPhone.
     @AppStorage("alertHotIPhone") private var alertHotIPhone = true
-    // Governs only the HUD fallback's sound; the native notification path follows macOS's own
-    // per-app notification sound setting. Read by TemperatureAlerter.soundEnabled.
+    // Governs the alert's sound, on the notification and the HUD fallback alike. Read by
+    // TemperatureAlerter.soundEnabled.
     @AppStorage("alertSound") private var alertSound = true
 
     // visibleFrame height of the screen the popover is *actually* shown on. MenuBarExtra can open

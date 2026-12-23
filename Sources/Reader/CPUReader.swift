@@ -8,8 +8,8 @@
 // Efficiency vs performance split: on Apple Silicon host_processor_info enumerates the efficiency
 // cores at the LOW indices (0 ..< eCoreCount) and the performance cores after them — verified on
 // this M1 Pro by pinning QoS-.background spinners (which the scheduler confines to efficiency
-// cores) and watching exactly cores 0–1 peg. sysctl hw.perflevel1.logicalcpu gives the efficiency
-// count, hw.perflevel0.logicalcpu the performance count.
+// cores) and watching exactly cores 0–1 peg. The counts per cluster are sysctl's
+// hw.perflevelN.logicalcpu.
 //
 // Like the other readers, work is gated on the popover being open only where it costs something:
 // the SMC temperature read is skipped while closed (the menu bar only needs the usage %), but the
@@ -39,9 +39,7 @@ final class CPUReader: ObservableObject {
     private var prevTicks: [CoreTicks]? = nil
 
     // Fixed for the machine's lifetime.
-    private let eCoreCount: Int   // efficiency cores (perflevel1) — the low indices
-    private let pCoreCount: Int   // performance cores
-    private let sCoreCount: Int   // "Super" cores (3-tier chips: perflevel0 = Super, 1 = Performance, 2 = Efficiency)
+    private let clusters: CPUClusters
     private let chipName: String? // marketing name, e.g. "Apple M1 Pro"
     private let tempKeys: [String]
 
@@ -65,18 +63,13 @@ final class CPUReader: ObservableObject {
     private var powerObserver: NSObjectProtocol?
 
     init() {
-        // perflevel0 is always the fastest tier, the highest-numbered level is Efficiency. With three
-        // levels the middle one is Performance and level 0 is Super; with two, level 0 is Performance.
-        let levels = Sysctl.int("hw.nperflevels") ?? 0
-        if levels >= 3 {
-            sCoreCount = Sysctl.int("hw.perflevel0.logicalcpu") ?? 0
-            pCoreCount = Sysctl.int("hw.perflevel1.logicalcpu") ?? 0
-            eCoreCount = Sysctl.int("hw.perflevel2.logicalcpu") ?? 0
-        } else {
-            sCoreCount = 0
-            pCoreCount = Sysctl.int("hw.perflevel0.logicalcpu") ?? 0
-            eCoreCount = Sysctl.int("hw.perflevel1.logicalcpu") ?? 0
-        }
+        // perflevel0 is always the fastest tier. Which tier each level is comes from its name (see
+        // CPUClusters).
+        let levelCount = (Sysctl.int("hw.nperflevels") ?? 0) >= 3 ? 3 : 2
+        clusters = .from(levels: (0..<levelCount).map {
+            .init(name: Sysctl.string("hw.perflevel\($0).name"),
+                  count: Sysctl.int("hw.perflevel\($0).logicalcpu") ?? 0)
+        })
         chipName = Sysctl.string("machdep.cpu.brand_string")
         tempKeys = Self.discoverTemperatureKeys(smc)
 
@@ -143,9 +136,7 @@ final class CPUReader: ObservableObject {
 
         var out = CPUInfo()
         out.coreCount = cur.count
-        out.efficiencyCoreCount = eCoreCount
-        out.performanceCoreCount = pCoreCount
-        out.superCoreCount = sCoreCount
+        out.clusters = clusters
         out.chipName = chipName
         out.uptimeSeconds = Sysctl.uptime()
         out.thermalState = ProcessInfo.processInfo.thermalState
@@ -157,8 +148,9 @@ final class CPUReader: ObservableObject {
         // panel wants then: idle 100, no per-core bars, no cluster averages.
         if let prev = prevTicks,
            let load = CPULoad.between(previous: prev, current: cur,
-                                      efficiencyCores: eCoreCount, performanceCores: pCoreCount,
-                                      superCores: sCoreCount) {
+                                      efficiencyCores: clusters.efficiency,
+                                      performanceCores: clusters.performance,
+                                      superCores: clusters.superCores) {
             out.load = load
         }
         prevTicks = cur
@@ -182,9 +174,13 @@ final class CPUReader: ObservableObject {
         // and returns nil, so the value lands one tick later. Keep the last reading meanwhile.
         if panelOpen, frequency.isAvailable, let r = frequency.sample() { cachedFreq = r }
         out.allFrequencyMHz = cachedFreq?.allMHz
-        out.efficiencyFrequencyMHz = cachedFreq?.efficiencyMHz
-        out.performanceFrequencyMHz = cachedFreq?.performanceMHz
-        out.superFrequencyMHz = cachedFreq?.superMHz
+        let rows = cachedFreq.map {
+            clusters.clockRows(efficiencyMHz: $0.efficiencyMHz, performanceMHz: $0.performanceMHz,
+                               superMHz: $0.superMHz)
+        }
+        out.efficiencyFrequencyMHz = rows?.efficiency
+        out.performanceFrequencyMHz = rows?.performance
+        out.superFrequencyMHz = rows?.superCores
 
         info = out
     }

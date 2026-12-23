@@ -28,7 +28,7 @@ enum LoginItem {
                 if SMAppService.mainApp.status != .notRegistered { try SMAppService.mainApp.unregister() }
             }
         } catch {
-            NSLog("StatsBar: launch-at-login toggle failed: \(error.localizedDescription)")
+            NSLog("%@", "StatsBar: launch-at-login toggle failed: \(error.localizedDescription)")
         }
     }
 }

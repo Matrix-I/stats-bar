@@ -37,20 +37,19 @@ enum PublicIP {
 
         let group = DispatchGroup()
 
-        func text(_ url: String, _ store: @Sendable @escaping (String) -> Void) {
+        // Each answer goes through PublicIPReply, which turns everything but a usable one into nil.
+        func ask(_ url: String, _ store: @Sendable @escaping (_ status: Int?, _ body: Data?) -> Void) {
             guard let u = URL(string: url) else { return }
             group.enter()
-            session.dataTask(with: u) { data, _, _ in
+            session.dataTask(with: u) { data, response, _ in
                 defer { group.leave() }
-                guard let data, let s = String(data: data, encoding: .utf8) else { return }
-                let trimmed = s.trimmingCharacters(in: .whitespacesAndNewlines)
-                if !trimmed.isEmpty { store(trimmed) }
+                store((response as? HTTPURLResponse)?.statusCode, data)
             }.resume()
         }
 
-        text("https://api.ipify.org") { val in res.ipv4 = val }
-        text("https://api6.ipify.org") { val in res.ipv6 = val }
-        text("https://ipinfo.io/country") { val in res.country = val.uppercased() }
+        ask("https://api.ipify.org") { res.ipv4 = PublicIPReply.ipv4(status: $0, body: $1) }
+        ask("https://api6.ipify.org") { res.ipv6 = PublicIPReply.ipv6(status: $0, body: $1) }
+        ask("https://ipinfo.io/country") { res.country = PublicIPReply.countryCode(status: $0, body: $1) }
 
         // Let the three tasks finish, then tear the session down. Not strictly a leak (a
         // completion-handler session with no delegate is reclaimed by ARC once its tasks end), but
@@ -59,10 +58,7 @@ enum PublicIP {
         session.finishTasksAndInvalidate()
 
         group.notify(queue: .global(qos: .utility)) {
-            let country = res.country
-            // Guard against a garbage body being mistaken for a country code (e.g. an HTML error page).
-            let cc = (country?.count == 2 && country!.allSatisfy { $0.isASCII && $0.isLetter }) ? country : nil
-            completion(Result(ipv4: res.ipv4, ipv6: res.ipv6, countryCode: cc,
+            completion(Result(ipv4: res.ipv4, ipv6: res.ipv6, countryCode: res.country,
                               failed: res.ipv4 == nil && res.ipv6 == nil))
         }
     }

@@ -192,10 +192,7 @@ def read_ios():
         if not shutil.which(tool):
             sys.exit("Missing libimobiledevice.\nInstall it with:  brew install libimobiledevice")
 
-    try:
-        udids = run(["idevice_id", "-l"]).decode().split()
-    except subprocess.CalledProcessError:
-        udids = []
+    udids = run(["idevice_id", "-l"]).decode().split()
     if not udids:
         sys.exit("No iPhone/iPad found over USB.\n"
                  "→ Plug in the cable, unlock the device, tap Trust, then try again.")
@@ -206,20 +203,17 @@ def read_ios():
         for key, field in (("DeviceName", "name"),
                            ("ProductType", "model"),
                            ("ProductVersion", "ios")):
-            try:
-                dev[field] = run(["ideviceinfo", "-u", u, "-k", key]).decode().strip()
-            except subprocess.CalledProcessError:
-                dev[field] = None
+            dev[field] = run(["ideviceinfo", "-u", u, "-k", key]).decode().strip() or None
 
-        try:
-            raw = run(["idevicediagnostics", "-u", u,
-                       "ioregentry", "AppleSmartBattery"])
-            reg = plistlib.loads(raw).get("IORegistry", {})
-        except subprocess.CalledProcessError:
+        raw = run(["idevicediagnostics", "-u", u,
+                   "ioregentry", "AppleSmartBattery"])
+        # run() reports a failure as empty output, it does not raise. A locked phone lands here.
+        if not raw:
             dev["error"] = ("Couldn't read diagnostics — "
                             "unlock the device + tap Trust, then try again.")
             results.append(dev)
             continue
+        reg = plistlib.loads(raw).get("IORegistry", {})
 
         design = reg.get("DesignCapacity") or 0
         maxcap = (reg.get("AppleRawMaxCapacity")
@@ -293,10 +287,12 @@ def main():
             data = read_ios()
             print(json.dumps(data, ensure_ascii=False, indent=2)) if a.json \
                 else print_ios(data)
+            return not any(d.get("error") for d in data)
         else:
             data = read_mac()
             print(json.dumps(data, ensure_ascii=False, indent=2)) if a.json \
                 else print_mac(data)
+            return True
 
     if a.watch:
         try:
@@ -306,8 +302,8 @@ def main():
                 time.sleep(a.watch)
         except KeyboardInterrupt:
             print()
-    else:
-        once()
+    elif not once():
+        sys.exit(1)   # printed above; callers still need to see that a device was not read
 
 
 if __name__ == "__main__":

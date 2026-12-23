@@ -1,4 +1,4 @@
-// screeninfo.swift — in ra thông tin màn hình đúng như StatsBar tính toán.
+// screeninfo.swift — prints the screen figures behind the height cap of StatsBar's popover.
 // Chạy trong Terminal CỦA BẠN (phiên GUI), KHÔNG chạy qua automation:
 //     swiftc screeninfo.swift -o /tmp/screeninfo && /tmp/screeninfo
 import AppKit
@@ -17,7 +17,8 @@ for (i, s) in NSScreen.screens.enumerated() {
                  v.width, v.height, atOrigin, isMain))
 }
 
-// Đúng logic app đang dùng cho maxPanelHeight:
+// Not what the app does any more: BatteryDetailView.maxPanelHeight takes 0.9 of the screen the popover
+// is on. The screen picked and the factor below are an older rule.
 let screen = NSScreen.screens.first ?? NSScreen.main
 if let screen {
     print(String(format: "\nscreens.first -> %.0fx%.0f  visibleFrame.height=%.0f",

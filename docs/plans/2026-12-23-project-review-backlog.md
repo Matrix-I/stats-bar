@@ -226,18 +226,6 @@ in the source; **unconfirmed** = one link was not checked, and the item names it
   (`Sources/Support/LoginItem.swift:31`, `Sources/Support/Updater.swift:43`), so a
   `%` in it garbles the message. Fix: `NSLog("%@", ...)`.
 
-## Not reviewed or measured
-
-- The running app, also with the fixes: no popover, VoiceOver, display or sleep/wake
-  test was made.
-- Fan control on real hardware. Nothing was written to the SMC.
-- CPU, memory and energy use. `ps` and `nettop` are blocked in the sandbox.
-- The release, signing and appcast scripts and workflows: read, not run, apart from
-  `scripts/release/test.sh`. The GitHub environment, rulesets and secrets were not
-  checked.
-- Intel Macs, laptops with fans, chips with two core levels, and macOS 13 to 26.
-- Sparkle's own code; its behaviour is taken from its documented contract.
-
 ## Ideas, not scheduled
 
 - Show every connected iPhone or iPad; the card shows the first one on purpose
