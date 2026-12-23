@@ -91,7 +91,7 @@ struct MemoryDetailView: View {
     /// arc labelled "Normal" and the ring turns orange/red under real pressure.
     private var pressureRing: some View {
         VStack(spacing: 8) {
-            RingGauge(segments: [
+            RingGauge(label: "Memory pressure", value: info.pressure.label, segments: [
                 .init(value: info.pressureFraction, color: pressureColor(info.pressure)),
             ]) {
                 Text(info.pressure.label)
@@ -101,12 +101,13 @@ struct MemoryDetailView: View {
             .frame(width: 86, height: 86)
 
             Text("Pressure").font(.system(size: 13, weight: .medium)).foregroundStyle(.primary)
+                .accessibilityHidden(true)   // part of the ring's name
         }
     }
 
     private var usageRing: some View {
         VStack(spacing: 8) {
-            RingGauge(segments: [
+            RingGauge(label: "Memory usage", value: "\(roundedInt(info.usagePercent))%", segments: [
                 .init(value: info.usedFraction, color: usageColor(info.usagePercent)),
             ]) {
                 Text("\(roundedInt(info.usagePercent))%")
@@ -116,6 +117,7 @@ struct MemoryDetailView: View {
             .frame(width: 86, height: 86)
 
             Text("Usage").font(.system(size: 13, weight: .medium)).foregroundStyle(.primary)
+                .accessibilityHidden(true)
         }
     }
 

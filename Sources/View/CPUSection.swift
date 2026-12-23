@@ -93,7 +93,7 @@ struct CPUDetailView: View {
 
     private var usageRing: some View {
         VStack(spacing: 8) {
-            RingGauge(segments: [
+            RingGauge(label: "CPU usage", value: "\(roundedInt(info.usagePercent))%", segments: [
                 .init(value: info.systemPercent / 100, color: CPUPalette.system),
                 .init(value: info.userPercent / 100, color: CPUPalette.user),
             ]) {
@@ -104,12 +104,15 @@ struct CPUDetailView: View {
             .frame(width: 86, height: 86)
 
             Text("Usage").font(.system(size: 13, weight: .medium)).foregroundStyle(.primary)
+                .accessibilityHidden(true)   // part of the ring's name
         }
     }
 
     private var temperatureRing: some View {
         VStack(spacing: 8) {
-            RingGauge(segments: [
+            RingGauge(label: "CPU temperature",
+                      value: info.temperatureC.map { "\(roundedInt($0)) degrees" } ?? "not available",
+                      segments: [
                 .init(value: (info.temperatureC ?? 0) / 100, color: tempColor(info.temperatureC)),
             ]) {
                 Group {
@@ -125,6 +128,7 @@ struct CPUDetailView: View {
             .frame(width: 86, height: 86)
 
             Text("Temperature").font(.system(size: 13, weight: .medium)).foregroundStyle(.primary)
+                .accessibilityHidden(true)
         }
     }
 
@@ -233,12 +237,17 @@ struct CPUDetailView: View {
                                     .monospacedDigit()
                                     .foregroundStyle(coreTempColor(temps[idx]))
                             }
-                            BarView(pct: busy, color: coreColor(idx))
+                            BarView(label: coreName(idx), pct: busy, color: coreColor(idx))
                             Text("\(roundedInt(busy))%")
                                 .font(.system(size: 9))
                                 .monospacedDigit()
                                 .foregroundStyle(.secondary)
                         }
+                        // One element per core, or VoiceOver reads a grid of unnamed figures.
+                        .accessibilityElement(children: .ignore)
+                        .accessibilityLabel(coreName(idx))
+                        .accessibilityValue("\(roundedInt(busy))%"
+                            + (idx < temps.count ? ", \(roundedInt(temps[idx])) degrees" : ""))
                     }
                 }
                 if temps.count > info.perCoreBusy.count {
@@ -257,6 +266,15 @@ struct CPUDetailView: View {
     /// Quiet until it matters. A die at 57 °C is not news, so the per-core figure reads as secondary
     /// text and only takes on the temperature ring's warning colours once the core is genuinely warm.
     private func coreTempColor(_ c: Double) -> Color { c < 75 ? .secondary : tempColor(c) }
+
+    /// The core's number and cluster: the grid shows the cluster by colour alone.
+    private func coreName(_ idx: Int) -> String {
+        let name = "Core \(idx + 1)"
+        guard info.efficiencyCoreCount > 0, info.performanceCoreCount > 0 else { return name }
+        if idx < info.efficiencyCoreCount { return "\(name), efficiency" }
+        if info.superCoreCount > 0, idx >= info.efficiencyCoreCount + info.performanceCoreCount { return "\(name), super" }
+        return "\(name), performance"
+    }
 
     /// Efficiency cores are the low indices, performance cores follow — see CPUReader's header for how
     /// that ordering was confirmed. A chip that reports no cluster split (Intel) gets one flat colour

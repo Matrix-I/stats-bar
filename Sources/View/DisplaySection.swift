@@ -33,6 +33,7 @@ private struct DisplayRow: View {
                 Image(systemName: display.isBuiltIn ? "laptopcomputer" : "display")
                     .font(.system(size: 11))
                     .foregroundStyle(.secondary)
+                    .accessibilityHidden(true)
                 Text(display.name).lineLimit(1).truncationMode(.tail)
                 if showRole && display.isMain {
                     Text("MAIN")
