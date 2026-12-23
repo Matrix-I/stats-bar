@@ -60,6 +60,11 @@ struct ControlCenterView: View {
     @AppStorage("showNetworkItem")   private var showNetwork = true
     @AppStorage("showBluetoothItem") private var showBluetooth = true
 
+    /// What the login switch was last asked for, to tell a request that failed from a switch that is
+    /// simply off. The status itself is not held here: every redraw reads it afresh, so a change made
+    /// in System Settings shows without anything to keep in step.
+    @State private var loginRequest: Bool?
+
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             Text("StatsBar")
@@ -84,10 +89,7 @@ struct ControlCenterView: View {
             menuBarToggles
 
             SectionCaption("GENERAL")
-            switchRow("Launch at login", isOn: Binding(
-                get: { LoginItem.isEnabled },
-                set: { LoginItem.setEnabled($0) }
-            ))
+            launchAtLogin
 
             switchRow("Automatically check for updates", isOn: Binding(
                 get: { updater.automaticallyChecks },
@@ -123,10 +125,12 @@ struct ControlCenterView: View {
         Button(action: checkForUpdates) {
             HStack(spacing: 10) {
                 Image(systemName: "arrow.down.circle.fill").font(.system(size: 14)).frame(width: 20)
+                    .accessibilityHidden(true)
                 Text(update.isCritical ? "Critical update \(update.version)" : "Update \(update.version) available")
                     .fontWeight(.semibold)
                 Spacer(minLength: 8)
                 Image(systemName: "chevron.right").font(.system(size: 10, weight: .semibold))
+                    .accessibilityHidden(true)
             }
             .contentShape(Rectangle())
         }
@@ -151,7 +155,12 @@ struct ControlCenterView: View {
                 OverviewRow(icon: .symbol(batterySymbol, batteryTint(batteryPercent)),
                             label: "Battery", value: "\(pct(batteryPercent))%",
                             valueColor: batteryTint(batteryPercent),
-                            charging: battery.info.isPluggedIn) { openDetail(.battery) }
+                            charging: battery.info.isPluggedIn,
+                            spokenState: PowerState.of(isCharging: battery.info.isCharging,
+                                                       externalConnected: battery.info.externalConnected,
+                                                       fullyCharged: battery.info.fullyCharged).spoken) {
+                    openDetail(.battery)
+                }
             } else {
                 OverviewRow(icon: .symbol("bolt.fill", .secondary),
                             label: "Power", value: "AC",
@@ -190,6 +199,31 @@ struct ControlCenterView: View {
             switchRow("RAM", isOn: $showMemory)
             switchRow("Network", isOn: $showNetwork)
             switchRow("Bluetooth", isOn: $showBluetooth)
+        }
+    }
+
+    /// The login switch and, when it has one to give, the reason it is not doing what it was asked.
+    private var launchAtLogin: some View {
+        let state = LoginItem.state
+        // Tighter than the section's spacing, so the line reads as this switch's and not the next one's.
+        return VStack(alignment: .leading, spacing: 4) {
+            switchRow("Launch at login", isOn: Binding(
+                get: { state.isEnabled },
+                set: {
+                    loginRequest = $0
+                    LoginItem.setEnabled($0)
+                }
+            ))
+            switch LoginItemNotice(requested: loginRequest, isEnabled: state.isEnabled,
+                                   needsApproval: state.needsApproval) {
+            case .needsApproval:
+                Text("Needs your approval in Login Items.").font(.caption2).foregroundStyle(.orange)
+                Button("Open Login Items…") { LoginItem.openSystemSettings() }.controlSize(.small)
+            case .failed:
+                Text("Couldn’t change Launch at login.").font(.caption2).foregroundStyle(.orange)
+            case nil:
+                EmptyView()
+            }
         }
     }
 
@@ -274,6 +308,8 @@ struct ControlCenterView: View {
     /// this is what keeps its device count current in the overview.
     private func setPanelOpen(_ open: Bool) {
         readers.forEach { $0.setHubOpen(open) }
+        // A failure belongs to the visit it happened in; this view outlives the popover closing.
+        if !open { loginRequest = nil }
     }
 }
 
@@ -290,12 +326,23 @@ private struct OverviewRow: View {
     let value: String
     let valueColor: Color
     var charging: Bool = false   // overlays a small bolt on the icon (battery while plugged in)
+    var spokenState: String? = nil   // what the icon and its bolt say to the eye, for VoiceOver
     let action: () -> Void
 
     var body: some View {
+        // Not an empty value on the other rows: VoiceOver is given '' there, which is not "no value".
+        if let spokenState {
+            row.accessibilityValue(spokenState)
+        } else {
+            row
+        }
+    }
+
+    private var row: some View {
         Button(action: action) {
             HStack(spacing: 10) {
                 iconView.frame(width: 20, alignment: .center)
+                    .accessibilityHidden(true)
                 Text(label).foregroundStyle(.primary)
                 Spacer(minLength: 8)
                 Text(value)
@@ -307,6 +354,7 @@ private struct OverviewRow: View {
                 Image(systemName: "chevron.right")
                     .font(.system(size: 10, weight: .semibold))
                     .foregroundStyle(.secondary)
+                    .accessibilityHidden(true)
             }
             .contentShape(Rectangle())
         }

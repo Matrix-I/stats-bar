@@ -82,6 +82,7 @@ private struct BluetoothDeviceRow: View {
                 .font(.system(size: 14))
                 .foregroundStyle(.secondary)
                 .frame(width: iconSize, height: iconSize)
+                .accessibilityHidden(true)
 
             VStack(alignment: .leading, spacing: 1) {
                 Text(device.name)

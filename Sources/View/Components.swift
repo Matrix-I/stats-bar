@@ -4,6 +4,8 @@ import SwiftUI
 import AppKit
 
 struct BarView: View {
+    /// What the bar measures. Spoken only: the visible name is the caller's own text beside it.
+    let label: String
     let pct: Double
     let color: Color
 
@@ -17,6 +19,9 @@ struct BarView: View {
             }
         }
         .frame(height: 8)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(label)
+        .accessibilityValue("\(roundedInt(pct))%")   // unclamped, as the visible text is
     }
 }
 
@@ -61,11 +66,17 @@ struct SectionCaption<Trailing: View>: View {
 struct RingGauge<Center: View>: View {
     struct Segment { let value: Double; let color: Color }
 
+    /// The gauge's name and reading, spoken only. The arcs and the centre content are one element.
+    let label: String
+    let value: String
     let segments: [Segment]
     let lineWidth: CGFloat
     private let center: Center
 
-    init(segments: [Segment], lineWidth: CGFloat = 8, @ViewBuilder center: () -> Center) {
+    init(label: String, value: String, segments: [Segment], lineWidth: CGFloat = 8,
+         @ViewBuilder center: () -> Center) {
+        self.label = label
+        self.value = value
         self.segments = segments
         self.lineWidth = lineWidth
         self.center = center()
@@ -94,6 +105,9 @@ struct RingGauge<Center: View>: View {
 
             center
         }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(label)
+        .accessibilityValue(value)
     }
 }
 
@@ -161,6 +175,11 @@ struct ProcessIcon: View {
     let icon: NSImage?
 
     var body: some View {
+        image.accessibilityHidden(true)   // decoration: the process name is beside it
+    }
+
+    @ViewBuilder
+    private var image: some View {
         if let icon {
             Image(nsImage: icon).resizable().interpolation(.high).aspectRatio(contentMode: .fit)
         } else {
@@ -232,6 +251,8 @@ struct ProcessTableHeader: View {
 /// close; drawing the empty plate says "collecting" without the chart lurching as the second sample
 /// lands.
 struct HistoryChart: View {
+    /// The chart's name, spoken only. VoiceOver hears one summary, not the individual samples.
+    let label: String
     let history: UsageHistory
     let color: Color
     /// Top of the y axis, in the samples' own units. Percentages are the only current caller, hence
@@ -253,6 +274,9 @@ struct HistoryChart: View {
             }
         }
         .frame(height: height)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(label)
+        .accessibilityValue(history.spokenSummary)
     }
 
     private func line(_ points: [CGPoint]) -> Path {

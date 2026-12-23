@@ -39,6 +39,13 @@ struct UsageHistory: Equatable {
         if samples.count > capacity { samples.removeFirst(samples.count - capacity) }
     }
 
+    /// The chart in one sentence, for VoiceOver. The samples are percentages, as every caller's are.
+    var spokenSummary: String {
+        guard let latest = samples.last, let highest = samples.max() else { return "no readings yet" }
+        let average = samples.reduce(0, +) / Double(samples.count)
+        return "latest \(roundedInt(latest))%, average \(roundedInt(average))%, highest \(roundedInt(highest))%"
+    }
+
     /// The samples as points in a `width` × `height` box, newest at the right edge and y measured
     /// downward (SwiftUI's convention, so the view can stroke the result unmodified).
     ///

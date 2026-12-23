@@ -42,6 +42,10 @@ struct ThroughputTracker {
     private var baselineTx: UInt64 = 0
     private var lastRx: UInt64 = 0
     private var lastTx: UInt64 = 0
+    /// The newest counters seen, which a too-soon tick moves and lastRx/lastTx deliberately do not.
+    /// Kept through a disconnection: an interface that went down is the one likely to have restarted.
+    private var latestRx: UInt64 = 0
+    private var latestTx: UInt64 = 0
     private var lastSampleNanos: UInt64?
 
     /// The last values produced. Held rather than recomputed so a tick that declines to measure (too
@@ -56,6 +60,8 @@ struct ThroughputTracker {
         baselineTx = sample.txBytes
         lastRx = sample.rxBytes
         lastTx = sample.txBytes
+        latestRx = sample.rxBytes
+        latestTx = sample.txBytes
         lastSampleNanos = now
     }
 
@@ -78,12 +84,19 @@ struct ThroughputTracker {
 
         // Restart the session when the interface changed, or when the counters ran backwards — an
         // interface bounce restarts them at zero, and without this the totals below would underflow.
-        // Note this leaves lastSampleNanos == now, so no rate is measured on the restarting tick.
+        // Backwards means below the newest sample, not the baseline: nothing polls while the rate is
+        // hidden, and by the next read a restarted counter may have passed the baseline again.
+        // The restarting tick has nothing to measure from (lastSampleNanos == now), so its rates are zero
+        // rather than the last ones held over from the counters before it.
         if baselineInterface != sample.interface
-            || sample.rxBytes < baselineRx || sample.txBytes < baselineTx {
+            || sample.rxBytes < latestRx || sample.txBytes < latestTx {
             prime(with: sample, atNanoseconds: now)
+            reading.downloadRate = 0
+            reading.uploadRate = 0
         }
 
+        latestRx = sample.rxBytes
+        latestTx = sample.txBytes
         reading.downloadTotal = sample.rxBytes - baselineRx
         reading.uploadTotal = sample.txBytes - baselineTx
 
@@ -101,11 +114,10 @@ struct ThroughputTracker {
         let dt = Double(now - last) / 1_000_000_000
         guard dt > Self.minimumInterval else { return reading }
 
-        // The >= guards catch a counter that reset between two samples without the interface name
-        // changing: report no traffic for that interval rather than trapping on the negative delta,
-        // which is what a plain unsigned subtraction does in Swift.
-        reading.downloadRate = Double(sample.rxBytes >= lastRx ? sample.rxBytes - lastRx : 0) / dt
-        reading.uploadRate = Double(sample.txBytes >= lastTx ? sample.txBytes - lastTx : 0) / dt
+        // Neither difference can be negative, which unsigned `-` would trap on: a counter below any
+        // earlier sample restarted the session above.
+        reading.downloadRate = Double(sample.rxBytes - lastRx) / dt
+        reading.uploadRate = Double(sample.txBytes - lastTx) / dt
         lastRx = sample.rxBytes
         lastTx = sample.txBytes
         lastSampleNanos = now

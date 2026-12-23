@@ -232,7 +232,7 @@ struct BatteryDetailView: View {
                         .font(.system(size: 16, weight: .semibold))
                         .monospacedDigit()
                 }
-                BarView(pct: i.chargePercent, color: .blue)
+                BarView(label: "Current charge", pct: i.chargePercent, color: .blue)
                 Text("\(i.currentCapacity) / \(i.maxCapacity) mAh")
                     .font(.caption2).foregroundStyle(.secondary).monospacedDigit()
             }
@@ -250,7 +250,7 @@ struct BatteryDetailView: View {
                         .monospacedDigit()
                         .foregroundStyle(healthColor(i.displayMaximumCapacity))
                 }
-                BarView(pct: i.displayMaximumCapacity, color: healthColor(i.displayMaximumCapacity))
+                BarView(label: "Maximum Capacity", pct: i.displayMaximumCapacity, color: healthColor(i.displayMaximumCapacity))
                 // The mAh pair is always worth printing; the "· raw" tail only when it is a SECOND
                 // figure. Before the first system_profiler read lands — every launch — the headline
                 // above already is this ratio, and printing it again read as corroboration.
@@ -416,7 +416,7 @@ struct BatteryDetailView: View {
                                         Text(String(format: "%.1f%%", cp))
                                             .font(.system(size: 16, weight: .semibold)).monospacedDigit()
                                     }
-                                    BarView(pct: cp, color: .blue)
+                                    BarView(label: "Current charge", pct: cp, color: .blue)
                                     if let cur = device.currentCapacity, let max = device.maxCapacity {
                                         Text("\(cur) / \(max) mAh")
                                             .font(.caption2).foregroundStyle(.secondary).monospacedDigit()
@@ -432,7 +432,7 @@ struct BatteryDetailView: View {
                                             .font(.system(size: 16, weight: .semibold)).monospacedDigit()
                                             .foregroundStyle(healthColor(mc))
                                     }
-                                    BarView(pct: mc, color: healthColor(mc))
+                                    BarView(label: "Maximum Capacity", pct: mc, color: healthColor(mc))
                                     // rawHealthPercent is nil exactly when it would restate the figure
                                     // above; the old `nominalChargeCapacity != nil` test asked whether
                                     // the key was PRESENT while the headline asked whether it was
@@ -590,14 +590,19 @@ struct BatteryDetailView: View {
     }
 
     private func statusText(_ i: BatteryInfo) -> String {
-        if i.fullyCharged && i.externalConnected { return "Fully charged" }
-        if i.isCharging {
+        switch PowerState.of(isCharging: i.isCharging, externalConnected: i.externalConnected,
+                             fullyCharged: i.fullyCharged) {
+        case .full:
+            return "Fully charged"
+        case .charging:
             return (1..<65535).contains(i.timeToFull)
                 ? "Full in ~\(fmtMinutes(i.timeToFull))" : "Charging"
+        case .notCharging:
+            return "Plugged in, not charging"
+        case .onBattery:
+            return (1..<65535).contains(i.timeToEmpty)
+                ? "~\(fmtMinutes(i.timeToEmpty)) remaining" : "On battery"
         }
-        if i.externalConnected { return "Plugged in, not charging" }
-        return (1..<65535).contains(i.timeToEmpty)
-            ? "~\(fmtMinutes(i.timeToEmpty)) remaining" : "On battery"
     }
 }
 
@@ -625,6 +630,7 @@ private struct ShowMoreButton: View {
                 )
         }
         .buttonStyle(.plain)
+        .accessibilityLabel(isOn ? "Show less" : "Show more")
         .help(isOn ? "Show less" : "Show more")
     }
 }
@@ -648,7 +654,7 @@ private struct FanRow: View {
             InfoRow(label: label, value: rpm(fan.actual))
 
             if let frac = fan.rangeFraction, let lo = fan.minimum, let hi = fan.maximum {
-                BarView(pct: frac * 100, color: barColor(frac))
+                BarView(label: "\(label) speed within its range", pct: frac * 100, color: barColor(frac))
                 HStack(spacing: 4) {
                     Text("\(roundedInt(lo))–\(roundedInt(hi)) rpm · \(roundedInt(frac * 100))%")
                     if fan.isRamping, let t = fan.target {
@@ -661,7 +667,7 @@ private struct FanRow: View {
                 .monospacedDigit()
 
                 if let target = manualTarget, hi > lo {
-                    FanSpeedSlider(range: lo...hi, committed: target, onCommit: onCommit)
+                    FanSpeedSlider(fanName: label, range: lo...hi, committed: target, onCommit: onCommit)
                 }
             }
         }
@@ -731,6 +737,7 @@ private struct FanHelperMenu: View {
                     .disabled(controller.isInstalling)
             } label: {
                 Image(systemName: "ellipsis.circle")
+                    .accessibilityLabel("Fan helper options")
             }
             .menuStyle(.borderlessButton)
             .menuIndicator(.hidden)
@@ -743,10 +750,15 @@ private struct FanHelperMenu: View {
 /// slider is one command to the helper rather than one per frame — and the value shown while dragging
 /// is the one under the user's finger, not whatever the last reply said.
 private struct FanSpeedSlider: View {
+    let fanName: String
     let range: ClosedRange<Double>
     let committed: Double
     let onCommit: (Double) -> Void
     @State private var dragging: Double?
+
+    /// A String on purpose: a literal at the modifier is localised, which groups the digits
+    /// ("2.400 rpm") unlike the fan row's figures.
+    private var spokenSpeed: String { "\(roundedInt(dragging ?? committed)) rpm" }
 
     var body: some View {
         HStack(spacing: 6) {
@@ -758,11 +770,14 @@ private struct FanSpeedSlider: View {
                        dragging = nil
                    })
                 .controlSize(.small)
+                .accessibilityLabel("\(fanName) speed")
+                .accessibilityValue(spokenSpeed)
             Text("\(roundedInt(dragging ?? committed)) rpm")
                 .font(.caption2)
                 .monospacedDigit()
                 .foregroundStyle(.secondary)
                 .frame(width: 64, alignment: .trailing)
+                .accessibilityHidden(true)   // the slider speaks it
         }
     }
 }
