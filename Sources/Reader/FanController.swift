@@ -93,7 +93,7 @@ final class FanController: ObservableObject {
         }
         guard FanHelperInstaller.isInstalled else { helper = .notInstalled; return }
         guard FanHelperInstaller.installedMatchesBundle else { helper = .needsUpdate; return }
-        send(.version) { [weak self] result in
+        send([.version]) { [weak self] result in
             guard let self else { return }
             switch result {
             case .success(.version(FanProtocol.version)):
@@ -118,21 +118,17 @@ final class FanController: ObservableObject {
             guard mayUseManual() else { return }
             // Each fan starts at its last chosen speed, or where it is spinning right now — so the
             // switch to Manual is silent rather than a lurch to some default.
-            let commands = fans.map { fan -> FanCommand in
-                let rpm = manualTargets[fan.index] ?? fan.actual
-                manualTargets[fan.index] = rpm
-                return .set(fan: fan.index, rpm: rpm)
-            }
-            carryOut(request.choose(.manual, commands: commands))
+            for fan in fans where manualTargets[fan.index] == nil { manualTargets[fan.index] = fan.actual }
+            carryOut(request.chooseManual(manualTargets))
         }
     }
 
-    /// The slider moved. Sent only on release (the view decides when), so a drag is one command.
+    /// The slider moved. Sent only on release (the view decides when), so a drag is sent once.
     func setTarget(fan: Int, rpm: Double) {
         manualTargets[fan] = rpm
         // The slider stays on screen while a Max chosen after Manual is under way.
         guard request.latest(shown: mode) == .manual, mayUseManual() else { return }
-        carryOut(request.adjust(fan: fan, rpm: rpm))
+        carryOut(request.chooseManual(manualTargets))
     }
 
     func installHelper() {
@@ -170,8 +166,8 @@ final class FanController: ObservableObject {
         switch step {
         case .wait:
             break
-        case let .send(command):
-            send(command) { [weak self] answer in
+        case let .send(commands):
+            send(commands) { [weak self] answer in
                 guard let self else { return }
                 self.carryOut(self.request.answered(answer))
             }
@@ -226,7 +222,7 @@ final class FanController: ObservableObject {
 
     private func returnToAuto() {
         request.drop()
-        send(.auto) { [weak self] result in
+        send([.auto]) { [weak self] result in
             // The user may have picked another mode while this was under way.
             guard let self, self.mode == .auto else { return }
             switch result {
@@ -265,7 +261,7 @@ final class FanController: ObservableObject {
     }
 
     private func ping() {
-        send(.ping) { [weak self] answer in
+        send([.ping]) { [weak self] answer in
             guard let self else { return }
             switch FanPingAnswer.decide(answer, control: self.control, message: self.message) {
             case .nothing: break
@@ -277,13 +273,14 @@ final class FanController: ObservableObject {
     }
 
     private var control: FanPingAnswer.Control {
-        if mode != .auto { return .overriding }
+        // Also under Max or Manual: what is under way sets every fan, so the ping's news is out of date.
         if request.underWay != nil { return .applying }
+        if mode != .auto { return .overriding }
         return isAwaitingAuto ? .awaitingAuto : .auto
     }
 
-    private func send(_ command: FanCommand, completion: @escaping (Result<FanReply, HelperError>) -> Void) {
-        connection.send(command) { result in
+    private func send(_ commands: [FanCommand], completion: @escaping (Result<FanReply, HelperError>) -> Void) {
+        connection.send(commands) { result in
             DispatchQueue.main.async { MainActor.assumeIsolated { completion(result) } }
         }
     }
@@ -296,8 +293,9 @@ private final class HelperConnection: @unchecked Sendable {
     private let queue = DispatchQueue(label: "FanController.connection")
     private var fd: Int32 = -1
 
-    func send(_ command: FanCommand, completion: @escaping (Result<FanReply, HelperError>) -> Void) {
-        queue.async { completion(self.exchange(command)) }
+    /// One block on the queue, so that nothing gets between the commands (see FanBatch).
+    func send(_ commands: [FanCommand], completion: @escaping (Result<FanReply, HelperError>) -> Void) {
+        queue.async { completion(FanBatch.send(commands, exchange: self.exchange)) }
     }
 
     func sendSync(_ command: FanCommand) {
