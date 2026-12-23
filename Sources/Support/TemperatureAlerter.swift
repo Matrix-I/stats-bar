@@ -54,9 +54,9 @@ final class TemperatureAlerter: NSObject, @preconcurrency UNUserNotificationCent
         UserDefaults.standard.object(forKey: "alertHotIPhone") as? Bool ?? true
     }
 
-    /// Whether the HUD fallback plays a sound. On the native path macOS's own notification settings
-    /// decide; the HUD had no such control and simply played unconditionally, with nowhere to turn it
-    /// off. Defaults true to preserve the existing behaviour for anyone who never opens the toggle.
+    /// Whether an alert plays a sound, on both paths. macOS's own notification settings can still mute a
+    /// notification, but must not be the only way to: the switch says "with alerts", not "with the HUD".
+    /// Defaults true to preserve the existing behaviour for anyone who never opens the toggle.
     private var soundEnabled: Bool {
         UserDefaults.standard.object(forKey: "alertSound") as? Bool ?? true
     }
@@ -93,14 +93,16 @@ final class TemperatureAlerter: NSObject, @preconcurrency UNUserNotificationCent
         // Post as StatsBar (its icon) only when notifications are allowed; otherwise the OS
         // silently drops the request, so draw the HUD instead — never osascript, which would show
         // Script Editor's icon. getNotificationSettings' completion runs off the main thread, so
-        // hop back to main before any AppKit/window work.
+        // hop back to main before any AppKit/window work. The switch is read here, before that
+        // completion, because it is main-actor state.
+        let playSound = soundEnabled
         UNUserNotificationCenter.current().getNotificationSettings { settings in
             switch settings.authorizationStatus {
             case .authorized, .provisional, .ephemeral:
                 let content = UNMutableNotificationContent()
                 content.title = title
                 content.body = body
-                content.sound = .default
+                content.sound = playSound ? .default : nil
                 let req = UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil)
                 UNUserNotificationCenter.current().add(req, withCompletionHandler: nil)
             default:
