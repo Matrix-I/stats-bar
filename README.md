@@ -1,7 +1,8 @@
 # cocobat + StatsBar — a homemade coconutBattery
 
 A menu-bar hardware inspector for macOS, plus the CLI script it grew out of. Battery health comes from the
-IOKit registry `AppleSmartBattery` — the same data source coconutBattery uses — and no part of it needs root.
+IOKit registry `AppleSmartBattery` — the same data source coconutBattery uses — and reading it needs no root.
+The one part that runs as root is the optional [fan helper](#fan-helper).
 
 Not notarized, so macOS quarantines the first launch. Clear it on whatever copy you installed:
 
@@ -12,6 +13,9 @@ xattr -dr com.apple.quarantine /Applications/StatsBar.app
 Or approve it once through the UI: right-click ▸ Open ▸ Open. On macOS 15 and later that confirmation
 moved to **System Settings ▸ Privacy & Security ▸ "Open Anyway"** after the first blocked launch.
 
+Released downloads are built for Apple silicon only. On an Intel Mac, build from source with `build_app.sh`,
+and do not accept in-app updates: they bring the released download.
+
 ## Files
 
 | File | What it is | Requirements |
@@ -21,7 +25,7 @@ moved to **System Settings ▸ Privacy & Security ▸ "Open Anyway"** after the 
 | `build_app.sh` | Compiles + packages + signs the `.app` | same as above |
 | `run_tests.sh` + `Tests/` | Unit tests for the pure layer — see [Development](#3-development) | same as above |
 | `build_dmg.sh` | Gates on the tests, then packages `StatsBar-v<version>.dmg` | same as above |
-| `update_appcast.sh` | Signs a released DMG into `appcast.xml` so Sparkle clients see it | a Sparkle EdDSA key in the keychain |
+| `update_appcast.sh` | Signs a released DMG into `appcast.xml` so Sparkle clients see it; the Appcast workflow runs it | the Sparkle EdDSA key (`SPARKLE_ED_KEY_FILE` or the keychain), authenticated `gh` |
 
 ## 1. CLI — run immediately
 
@@ -86,10 +90,37 @@ Six further menu-bar items are optional, each with its own popover:
 event-driven, so there is nothing to poll: name, the resolution System Settings shows, the panel's real
 pixel grid beneath it, refresh rate and diagonal. **iPhone / iPad and Android** batteries appear in the
 Battery popover, with an optional alert when an iPhone or iPad battery gets hot
-(Android exposes no temperature to alert on).
+(an Android battery's temperature is shown, but raises no alert).
 
 Values are selectable and right-clickable for Copy — serial numbers, MAC and IP addresses and DNS resolvers
 are the things you open an inspector in order to paste somewhere else.
+
+### Fan helper
+
+macOS accepts fan speeds only from root, so setting them takes a small helper. It is optional: everything
+else works without it. **Enable fan control…**, under Fans in the Battery popover, installs it after asking
+for an administrator password. It then runs as root, also while StatsBar is closed, takes commands only from
+the user who installed it, and does nothing but set fan speeds. It returns the fans to Auto when the app
+quits or the Mac goes to sleep.
+
+To remove it, open the **…** menu next to Fans and choose **Remove fan helper…**. Moving the app to the Trash
+does **not** remove it. If the app is already gone:
+
+```bash
+sudo launchctl bootout system/local.statsbar.fanhelper
+sudo rm /Library/LaunchDaemons/local.statsbar.fanhelper.plist /Library/PrivilegedHelperTools/local.statsbar.fanhelper
+```
+
+### What goes over the network
+
+| Service | When | Why |
+|---|---|---|
+| `raw.githubusercontent.com`, `github.com` | every 6 hours, or on **Check for updates…**; the download when you accept an update | the Sparkle appcast and the new release |
+| `1.1.1.1` (Cloudflare; `2606:4700:4700::1111` if IPv4 gets no reply) | every few seconds while the Network popover is open | ping: latency, jitter, reachability |
+| `api.ipify.org`, `api6.ipify.org`, `ipinfo.io` | while the Network popover is open: about every 5 minutes, sooner after a network change or a failure, and on Refresh | public IP and country flag |
+
+**Show public IP** in the Network popover turns the last row off, and **Automatically check for updates** in
+the hub stops the scheduled checks.
 
 ### Permissions it will ask for
 
@@ -157,7 +188,7 @@ split — both of this repo's shipped memory bugs printed believable gigabytes a
 A new pure file can go anywhere in `Sources/Core` with no manifest to update: the test target is the
 directory, and `build_app.sh` finds every `.swift` under `Sources/` regardless.
 
-Today that is roughly one line in eight — about 1,150 of the 9,100 under `Sources/` — so a green suite is a
+Today that is roughly one line in four — about 3,250 of the 13,300 under `Sources/` — so a green suite is a
 statement about the arithmetic and nothing else. For anything touching a reader or a view, compile the
 whole tree the way CI does:
 

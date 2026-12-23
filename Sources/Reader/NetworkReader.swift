@@ -7,7 +7,7 @@
 //   • ~3 s   latency ping   — a short ICMP burst to a public host → latency / jitter / reachability
 //   • ~5 min public IP      — only if the user leaves "Show public IP" on; sooner on another network
 //                             (10 s apart at least), 30 s after a failure or a dropped link, or on the
-//                             popover's Refresh button; the sole outbound call
+//                             popover's Refresh button. Like the ping, it leaves the Mac
 //
 // It also owns the CLLocationManager whose authorization unlocks the Wi-Fi SSID (macOS redacts the
 // network name without Location permission), re-reading Wi-Fi the instant permission is granted.
