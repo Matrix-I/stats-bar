@@ -40,7 +40,7 @@ final class WindowVisibilityView: NSView {
 
     private func evaluate() {
         // Report the visibleFrame height of the display this popover currently sits on, so the
-        // caller can cap to 80% of the *actual* screen (not a guessed one) in a multi-monitor setup.
+        // caller can cap to a share of the *actual* screen (not a guessed one) in a multi-monitor setup.
         if let h = observed?.screen?.visibleFrame.height { onScreenHeight?(h) }
         let visible = observed?.isVisible ?? false
         guard visible != lastReported else { return }
