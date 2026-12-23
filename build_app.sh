@@ -96,15 +96,16 @@ if [ -f "AppIcon.icns" ]; then
 fi
 
 # The fan helper: a separate root LaunchDaemon, so a separate binary. Helper/ sits outside Sources/
-# precisely so the `find Sources` above never pulls it into the app module. It shares exactly one file
-# with the app — Sources/Core/FanControl.swift, the wire protocol and the RPM clamp — so the two cannot
-# disagree about what a command means. No -parse-as-library: Helper/main.swift is top-level code.
+# precisely so the `find Sources` above never pulls it into the app module. It takes two files
+# from Core: FanControl.swift, the wire protocol and the RPM clamp, which the app uses too, so the two
+# cannot disagree about what a command means; and Fans.swift, the helper's own state, which is there
+# for the tests to reach. No -parse-as-library: Helper/main.swift is top-level code.
 # FanHelperInstaller copies it from Resources into /Library/PrivilegedHelperTools on the user's say-so.
 HELPER="$APP.app/Contents/Resources/local.statsbar.fanhelper"
 echo "🔨 Compiling the fan helper (Helper/*.swift) ..."
 # shellcheck disable=SC2086
-swiftc -O -target "$TARGET" ${SDKROOT_FLAGS[@]+"${SDKROOT_FLAGS[@]}"} Helper/*.swift Sources/Core/FanControl.swift \
-    -o "$HELPER"
+swiftc -O -target "$TARGET" ${SDKROOT_FLAGS[@]+"${SDKROOT_FLAGS[@]}"} Helper/*.swift \
+    Sources/Core/FanControl.swift Sources/Core/Fans.swift -o "$HELPER"
 
 cat > "$APP.app/Contents/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>

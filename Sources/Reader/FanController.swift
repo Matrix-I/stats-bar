@@ -5,7 +5,10 @@
 // when this connection closes, when pings stop, and when the Mac sleeps (see Helper/main.swift). This
 // class only has to keep its picture of the mode honest: every failure — a command refused, the helper
 // gone, a ping answered with "back under automatic control" — snaps the control to Auto, because Auto
-// is what the fans are actually doing by then.
+// is what the fans are actually doing by then. The one exception is a fan the SMC refuses to take back:
+// the helper answers `auto` with an error and keeps trying, and the reason stays under the control
+// until a ping says that it worked. The app also asks once after wake and when the popover opens, since
+// the refusal may have happened while it was not listening. FanPingAnswer decides what each answer means.
 //
 // Socket I/O happens on a serial background queue (HelperConnection below). Commands are a few bytes
 // each way to a local process, but a blocked read on the main thread would freeze the menu bar, and a
@@ -38,7 +41,12 @@ final class FanController: ObservableObject {
 
     private let connection = HelperConnection()
     private var pingTimer: Timer?
+    /// The control shows Auto but the helper has not managed to return every fan yet.
+    private var isAwaitingAuto = false
+    /// Commands for Max or Manual whose outcome is still open; `mode` changes only when it is known.
+    private var pendingApplies = 0
     private var sleepObserver: NSObjectProtocol?
+    private var wakeObserver: NSObjectProtocol?
 
     init() {
         // The helper restores Auto before the Mac sleeps; this just makes the control agree on wake
@@ -47,6 +55,15 @@ final class FanController: ObservableObject {
             forName: NSWorkspace.willSleepNotification, object: nil, queue: .main
         ) { [weak self] _ in
             MainActor.assumeIsolated { self?.fell(back: nil) }
+        }
+        wakeObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didWakeNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                // Not ready means fan control was never used since launch, so nothing is outstanding here.
+                guard let self, self.helper == .ready else { return }
+                self.checkAuto()
+            }
         }
     }
 
@@ -61,7 +78,9 @@ final class FanController: ObservableObject {
         send(.version) { [weak self] result in
             guard let self else { return }
             switch result {
-            case .success(.version(FanProtocol.version)): self.helper = .ready
+            case .success(.version(FanProtocol.version)):
+                self.helper = .ready
+                self.checkAuto()
             case .success(.version): self.helper = .needsUpdate
             case .success: self.helper = .unavailable("The fan helper gave an unexpected reply.")
             case let .failure(reason): self.helper = .unavailable(reason.description)
@@ -74,7 +93,7 @@ final class FanController: ObservableObject {
         switch newMode {
         case .auto:
             fell(back: nil)
-            send(.auto) { _ in }
+            returnToAuto()
         case .max:
             apply([.max], as: .max)
         case .manual:
@@ -127,16 +146,19 @@ final class FanController: ObservableObject {
     }
 
     private func apply(_ commands: [FanCommand], as newMode: Mode) {
+        pendingApplies += 1
         sendAll(commands) { [weak self] failure in
             guard let self else { return }
+            self.pendingApplies -= 1
             if let failure {
                 self.fell(back: failure)
                 // A failed command already made the helper restore Auto; this just tells it so if the
                 // failure was on our side of the socket.
-                self.send(.auto) { _ in }
+                self.returnToAuto()
             } else {
                 self.mode = newMode
                 self.message = nil
+                self.isAwaitingAuto = false
                 self.startPinging()
             }
         }
@@ -146,26 +168,62 @@ final class FanController: ObservableObject {
     private func fell(back reason: String?) {
         mode = .auto
         message = reason
+        isAwaitingAuto = false
         pingTimer?.invalidate()
         pingTimer = nil
+    }
+
+    private func returnToAuto() {
+        send(.auto) { [weak self] result in
+            // The user may have picked another mode while this was under way.
+            guard let self, self.mode == .auto else { return }
+            switch result {
+            case .success(.ok): self.fell(back: FanProtocol.withoutReturnNote(self.message))
+            case let .success(.error(reason)): self.awaitAuto(reason)
+            case let .success(other): self.message = "Unexpected reply: \(other.line)"
+            // A lost connection makes the helper restore Auto by itself. Whatever failed before this
+            // says more than that does, so it keeps the line.
+            case let .failure(reason): self.message = self.message ?? reason.description
+            }
+        }
+    }
+
+    /// A fan has not gone back yet. The pings go on, so that the message leaves when the fan does.
+    private func awaitAuto(_ reason: String) {
+        fell(back: reason)
+        isAwaitingAuto = true
+        startPinging()
+    }
+
+    /// Asks whether a control that shows Auto is right. Max, Manual and a known refusal have the timer.
+    private func checkAuto() {
+        guard mode == .auto, !isAwaitingAuto else { return }
+        ping()
     }
 
     private func startPinging() {
         guard pingTimer == nil else { return }
         pingTimer = Timer.scheduledTimer(withTimeInterval: FanControlTiming.pingInterval, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated {
-                self?.send(.ping) { result in
-                    guard let self, self.mode != .auto else { return }
-                    switch result {
-                    case .success(.ok): break
-                    case .success(.error(FanProtocol.notOverridden)):
-                        self.fell(back: "The fans went back to automatic control.")
-                    case let .success(other): self.fell(back: "Unexpected reply: \(other.line)")
-                    case let .failure(reason): self.fell(back: reason.description)
-                    }
-                }
+            MainActor.assumeIsolated { self?.ping() }
+        }
+    }
+
+    private func ping() {
+        send(.ping) { [weak self] answer in
+            guard let self else { return }
+            switch FanPingAnswer.decide(answer, control: self.control, message: self.message) {
+            case .nothing: break
+            case let .fellBack(reason): self.fell(back: reason)
+            case let .stillReturning(reason): self.awaitAuto(reason)
+            case .sendAuto: self.returnToAuto()
             }
         }
+    }
+
+    private var control: FanPingAnswer.Control {
+        if mode != .auto { return .overriding }
+        if pendingApplies > 0 { return .applying }
+        return isAwaitingAuto ? .awaitingAuto : .auto
     }
 
     private func send(_ command: FanCommand, completion: @escaping (Result<FanReply, HelperError>) -> Void) {
@@ -186,10 +244,6 @@ final class FanController: ObservableObject {
             }
         }
     }
-}
-
-struct HelperError: Error, CustomStringConvertible, Equatable {
-    let description: String
 }
 
 /// The socket, touched only on its own serial queue. Kept open between commands: the helper treats
@@ -245,8 +299,9 @@ private final class HelperConnection: @unchecked Sendable {
     private func connect() -> HelperError? {
         let s = socket(AF_UNIX, SOCK_STREAM, 0)
         guard s >= 0 else { return HelperError(description: "Could not create a socket.") }
-        // Two seconds each way: a SMC write with its retries takes at most ~0.5 s per fan, so anything
-        // slower is a helper that is not going to answer.
+        // Two seconds each way: the helper's retries pause for at most 0.9 s per command, however many
+        // fans there are (0.45 s for the targets, as much again to undo them), so anything slower is a
+        // helper that is not going to answer.
         var timeout = timeval(tv_sec: 2, tv_usec: 0)
         setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))
         setsockopt(s, SOL_SOCKET, SO_SNDTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))
