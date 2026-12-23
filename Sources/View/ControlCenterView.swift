@@ -12,7 +12,7 @@
 //   • General       — Launch at login, backed by SMAppService via LoginItem.
 //
 // It observes every metric reader so the overview stays live, and forwards the popover's open/closed
-// state to every reader's setPanelOpen so they poll at their faster cadence while it's showing
+// state to every reader's setHubOpen so they poll at their faster cadence while it's showing
 // (Bluetooth in particular only polls while a panel is open).
 
 import SwiftUI
@@ -231,7 +231,7 @@ struct ControlCenterView: View {
     // MARK: Actions
 
     /// The overview readers seen through their shared control surface, so Refresh and the
-    /// panel-open forwarding below drive them in one loop instead of naming each by hand. (Reading
+    /// hub-open forwarding below drive them in one loop instead of naming each by hand. (Reading
     /// each reader's typed `.info` still goes through the @ObservedObject properties above.)
     private var readers: [any MetricReader] { [battery, cpu, gpu, memory, network, bluetooth] }
 
@@ -247,7 +247,7 @@ struct ControlCenterView: View {
     /// back to their idle cadence when it closes). Bluetooth only polls while a panel is open, so
     /// this is what keeps its device count current in the overview.
     private func setPanelOpen(_ open: Bool) {
-        readers.forEach { $0.setPanelOpen(open) }
+        readers.forEach { $0.setHubOpen(open) }
     }
 }
 
