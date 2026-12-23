@@ -77,6 +77,7 @@ struct BatteryDetailView: View {
     @State private var panelScreenHeight: CGFloat = BatteryDetailView.initialScreenHeight
 
     // Fraction of the shown-on screen's height the popover may occupy before it starts scrolling.
+    // screeninfo.swift holds a copy of this factor: change the two together.
     private static let panelHeightFraction: CGFloat = 0.9
 
     // Caps the popover so it never grows past `panelHeightFraction` of the screen it's shown on —
