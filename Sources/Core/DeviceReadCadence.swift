@@ -1,5 +1,5 @@
-// DeviceReadCadence.swift — how often to re-read an attached phone, and how long one may be missing
-// before it is dropped. Both answers depend only on who is looking, so neither needs a device.
+// DeviceReadCadence.swift — whether and how often to re-read an attached phone, and how long one may
+// be missing before it is dropped. All of it depends only on who is looking, so none needs a device.
 //
 // This was `IOSDeviceReader.tick()`: four intervals as private static constants, an elapsed-time gate
 // against a timer running at a different rate, and a `graceGone` literal handed to DevicePresenceCache
@@ -36,8 +36,8 @@ struct DeviceReadCadence {
         case popover
         /// Only the menu-bar glyph is shown. It needs a charge percentage and a charging bolt, nothing else.
         case glyph
-        /// Nobody is looking. Reads continue anyway, but only to notice a plug-in and to keep the
-        /// hot-battery alert responsive.
+        /// Nobody is looking. Whether reads continue anyway is `polls`: the iOS reader's do, to notice a
+        /// plug-in and to keep the hot-battery alert responsive.
         case nobody
     }
 
@@ -64,6 +64,31 @@ struct DeviceReadCadence {
     /// vanishing off the bus is usually a real unplug, and a deliberate unplug should clear in seconds.
     var blipMargin: TimeInterval = 1.5
 
+    /// Whether this reader reads at all while nobody is looking.
+    var pollsUnwatched: Bool = true
+
+    /// The audience, from what is on screen. A phone glyph is part of the battery item, so its toggle
+    /// alone shows nothing while that item is hidden. The popover counts either way: the hub opens it
+    /// even for a hidden item.
+    static func watcher(panelOpen: Bool, phoneToggle: Bool, batteryItemShown: Bool) -> Watcher {
+        if panelOpen { return .popover }
+        return phoneToggle && batteryItemShown ? .glyph : .nobody
+    }
+
+    /// Whether to read for this audience at all. Ask this before `interval`.
+    func polls(_ watcher: Watcher) -> Bool {
+        watcher != .nobody || pollsUnwatched
+    }
+
+    /// Whether what was read at `readAt`, for the audience `reader`, may still be shown to somebody who
+    /// starts looking at `now` after a pause in which nothing was read: only within the ride-out that
+    /// reading was entitled to anyway. ContinuousClock because it counts the time the Mac is asleep,
+    /// which is time a phone can be unplugged in.
+    func stillCurrent(readAt: ContinuousClock.Instant, by reader: Watcher,
+                      now: ContinuousClock.Instant) -> Bool {
+        readAt.duration(to: now) < .seconds(graceGone(reader, deviceAttached: true))
+    }
+
     /// Seconds between reads for this audience.
     func interval(_ watcher: Watcher, deviceAttached: Bool) -> TimeInterval {
         switch watcher {
@@ -73,19 +98,17 @@ struct DeviceReadCadence {
         }
     }
 
-    /// The Android reader's cadence: the same numbers except off-screen, which stays at the idle
-    /// interval rather than dropping to 5 s.
+    /// The Android reader's cadence: the same numbers while somebody is looking, and no reads at all
+    /// while nobody is.
     ///
-    /// The 5 s above buys one thing — a hot-battery nudge that stays responsive while nobody is
-    /// looking — and AndroidDeviceReader has no TemperatureAlerter, so on that reader it buys nothing
-    /// and costs an adb round trip every five seconds for a number no one can see. Setting the two
-    /// `.nobody` intervals equal collapses the `deviceAttached` distinction for that reader, which is
-    /// what its own keep-warm timer already did before it moved onto this type.
+    /// A read for nobody has no consumer there, since AndroidDeviceReader has no TemperatureAlerter,
+    /// and it is not free: `adb devices` starts the adb server, so one the developer had stopped came
+    /// back within ten seconds. Neither `.nobody` interval is therefore ever scheduled for that reader.
     ///
     /// Named here rather than assembled at the call site so the header's claim above still holds:
     /// a test asserting against `DeviceReadCadence.android` is asserting against the numbers that
     /// reader ships, not against a copy of them.
-    static let android = DeviceReadCadence(offScreenInterval: 10)
+    static let android = DeviceReadCadence(pollsUnwatched: false)
 
     /// How long a device may be absent from enumeration before its cached row is dropped — one whole
     /// interval plus `blipMargin`, never a constant. See defect 1 above: a window shorter than the

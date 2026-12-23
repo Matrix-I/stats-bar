@@ -73,7 +73,7 @@ struct NetworkInfo {
     var publicIPv4: String?
     var publicIPv6: String?
     var countryCode: String?       // ISO-3166 alpha-2, e.g. "VN" — rendered as a flag by the view
-    /// Set when the last public-IP lookup failed (offline, service down) so the view can say so
-    /// instead of silently showing nothing.
+    /// Set when there is no address to expect for now (offline, or the last lookup failed) so the view
+    /// can say so instead of silently showing nothing.
     var publicIPError = false
 }

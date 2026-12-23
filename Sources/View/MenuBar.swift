@@ -250,15 +250,30 @@ func bluetoothMenuBarImage() -> NSImage {
 
 /// Control Center menu-bar glyph: a small 2×2 grid ("dashboard of tiles") rendered as a template
 /// image so the system tints it white-on-dark / black-on-light like the other glyphs. This is the
-/// always-visible hub item; unlike the others it carries no live number, so it's set once at launch.
+/// always-visible hub item; unlike the others it carries no live number, so it changes only to gain
+/// or lose the update dot.
 @MainActor
-func controlCenterMenuBarImage() -> NSImage {
+func controlCenterMenuBarImage(updateAvailable: Bool = false) -> NSImage {
     let cfg = NSImage.SymbolConfiguration(pointSize: 14, weight: .regular)
     let base = NSImage(systemSymbolName: "square.grid.2x2.fill", accessibilityDescription: "StatsBar")
         ?? NSImage(systemSymbolName: "square.grid.2x2", accessibilityDescription: "StatsBar")
     let img = base?.withSymbolConfiguration(cfg) ?? base ?? NSImage()
     img.isTemplate = true
-    return img
+    guard updateAvailable else { return img }
+    // A dot in the top-right corner, with a cleared ring so it reads apart from the glyph. Same size
+    // as the plain glyph, so the status item does not shift when it appears.
+    let badged = NSImage(size: img.size, flipped: false) { rect in
+        img.draw(in: rect)
+        let dot = NSRect(x: rect.maxX - 6, y: rect.maxY - 6, width: 6, height: 6)
+        NSGraphicsContext.current?.compositingOperation = .clear
+        NSBezierPath(ovalIn: dot.insetBy(dx: -1.5, dy: -1.5)).fill()
+        NSGraphicsContext.current?.compositingOperation = .sourceOver
+        NSColor.black.setFill()
+        NSBezierPath(ovalIn: dot).fill()
+        return true
+    }
+    badged.isTemplate = true
+    return badged
 }
 
 /// Mac + iPhone in one menu-bar item: laptop glyph + Mac battery, then iPhone glyph +

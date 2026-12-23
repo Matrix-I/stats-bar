@@ -25,7 +25,7 @@ struct DeviceReadCadenceTests {
     /// them — the mistake CLAUDE.md's "541 of 8,139" anecdote is about.
     static let c = DeviceReadCadence()
 
-    /// The Android reader's, which differs in one interval and is likewise named on the type rather than
+    /// The Android reader's, which differs only in `pollsUnwatched` and is likewise named on the type rather than
     /// assembled at its call site, so this asserts against what that reader ships too.
     static let android = DeviceReadCadence.android
 
@@ -113,22 +113,66 @@ struct DeviceReadCadenceTests {
         }
     }
 
-    @Test("the Android cadence differs from the iOS one only off-screen")
-    func androidDiffersOnlyWhereItHasAReason() {
-        // A named variant earns its keep only if the difference is the one it was named for. The
-        // off-screen interval stays slow because that reader has no TemperatureAlerter, so the faster
-        // one would buy nothing and cost an adb round trip every five seconds; everything else must be
-        // the shared numbers, not a second set quietly drifting from them.
-        for s in Self.states where !(s.watcher == .nobody && s.attached) {
+    @Test("the Android cadence is the iOS one for as long as somebody is looking")
+    func androidMatchesWhileWatched() {
+        // The one difference is that it does not read unwatched (below). Everything it does schedule
+        // must be the shared numbers, not a second set quietly drifting from them.
+        for s in Self.states where s.watcher != .nobody {
             #expect(Self.android.interval(s.watcher, deviceAttached: s.attached)
                     == Self.c.interval(s.watcher, deviceAttached: s.attached), "\(s.name)")
         }
-        #expect(Self.android.interval(.nobody, deviceAttached: true) == 10)
-        #expect(Self.c.interval(.nobody, deviceAttached: true) == 5)
-        // And with both `.nobody` intervals equal, being attached no longer changes the answer — which
-        // is exactly what this reader's own keep-warm timer did before it moved onto this type.
-        #expect(Self.android.interval(.nobody, deviceAttached: true)
-                == Self.android.interval(.nobody, deviceAttached: false))
+    }
+
+    // MARK: Whether to read at all
+
+    @Test("the Android reader reads nothing while nobody is looking")
+    func androidNeverReadsUnwatched() {
+        // `adb devices` starts the adb server, so a read for nobody brings back a server the developer
+        // had stopped.
+        #expect(!Self.android.polls(.nobody))
+        #expect(Self.android.polls(.glyph))
+        #expect(Self.android.polls(.popover))
+    }
+
+    @Test("the iOS reader still reads for every audience")
+    func iosAlwaysReads() {
+        // Its hot-battery alert depends on reads that happen while nothing is on screen.
+        #expect(Self.c.polls(.nobody))
+        #expect(Self.c.polls(.glyph))
+        #expect(Self.c.polls(.popover))
+    }
+
+    @Test("a phone glyph is watched only while the battery item that carries it is shown")
+    func watcherFromWhatIsOnScreen() {
+        func watcher(_ panel: Bool, _ toggle: Bool, _ item: Bool) -> DeviceReadCadence.Watcher {
+            DeviceReadCadence.watcher(panelOpen: panel, phoneToggle: toggle, batteryItemShown: item)
+        }
+        #expect(watcher(false, false, true) == .nobody)
+        #expect(watcher(false, true, true) == .glyph)
+        #expect(watcher(false, true, false) == .nobody)      // the toggle is on but its item is hidden
+        #expect(watcher(true, false, false) == .popover)     // opened from the hub with the item hidden
+        #expect(watcher(true, true, true) == .popover)
+    }
+
+    // MARK: What survives a pause in reading
+
+    @Test("a reading survives a pause shorter than the ride-out and no longer")
+    func readingSurvivesOnlyAShortPause() {
+        // With the reads stopped nothing notices an unplug, so an old row must not come back as
+        // connected; but dropping it on every close made a one-second reopen start from nothing.
+        let readAt = ContinuousClock.now
+        func kept(_ age: Duration, by reader: DeviceReadCadence.Watcher) -> Bool {
+            Self.android.stillCurrent(readAt: readAt, by: reader, now: readAt.advanced(by: age))
+        }
+        #expect(kept(.seconds(1), by: .popover))
+        #expect(kept(.milliseconds(2499), by: .popover))
+        #expect(!kept(.milliseconds(2500), by: .popover))
+        // The glyph reads less often, so what it read stays current for longer.
+        #expect(kept(.milliseconds(3499), by: .glyph))
+        #expect(!kept(.milliseconds(3500), by: .glyph))
+        #expect(!kept(.seconds(3600), by: .popover))
+        // Overnight sleep. The instants are ContinuousClock's, which runs while the Mac is asleep.
+        #expect(!kept(.seconds(8 * 3600), by: .glyph))
     }
 
     // MARK: The two types together
@@ -185,8 +229,9 @@ struct DeviceReadCadenceTests {
         let epoch = Date(timeIntervalSince1970: 1_700_000_000)
         func at(_ s: Double) -> Date { epoch.addingTimeInterval(s) }
 
-        let interval = Self.android.interval(.nobody, deviceAttached: true)
-        let derived = Self.android.graceGone(.nobody, deviceAttached: true)
+        // That keep-warm read is gone; `idleInterval` carries the same 10 s for the sequence.
+        let interval = Self.android.interval(.nobody, deviceAttached: false)
+        let derived = Self.android.graceGone(.nobody, deviceAttached: false)
         #expect(interval == 10)
 
         func firstBlip(graceGone: TimeInterval) -> String {

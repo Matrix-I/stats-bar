@@ -159,7 +159,8 @@ expect_fail "pubkey: LibreSSL is refused" "is not OpenSSL 3" env OPENSSL=/usr/bi
 # on: curl fails at once and identically on every machine, so the case pins the script's behaviour without
 # the network deciding the result — the default would ask github.com, and a test must not. ASSET_BASE
 # replaces it for the one case that needs the check to pass, and is never anything but a local URL.
-[ -x "$ROOT/.sparkle-tools/sign_update" ] || bad "appcast: .sparkle-tools missing — run ./fetch_sparkle.sh first"
+[ -x "$ROOT/.sparkle-tools/sign_update" ] && [ -f "$ROOT/.sparkle-tools/.vendored" ] \
+    || bad "appcast: .sparkle-tools missing or without its stamp — run ./fetch_sparkle.sh first"
 NO_NET="http://127.0.0.1:9"
 signed_app() {   # <app-dir> <version> <SUPublicEDKey> <requirement>
     local plist="$1/Contents/Info.plist"
@@ -193,8 +194,11 @@ appcast_dmg 98.0.0 "$WANT_PUB" "$ID_OK" "$WORK/prev-98.dmg"
 cp "$ROOT/appcast.xml" "$WORK/appcast.before"
 # The published list names the release under test first, as it does when appcast.yml runs after publish:
 # the identity check must skip it and compare with v98.0.0, the fixture the stub hands out.
+# update_appcast.sh runs fetch_sparkle.sh, which would download in a checkout whose stamp does not fit. The
+# https proxy points at the same dead port, so that attempt fails at once instead of reaching github.com;
+# the asset check is plain http or file:// here and does not go through it.
 appcast_env() {
-    with_stub env GH_STUB_RELEASES="$(printf 'v99.0.0\nv98.0.0')" GH_STUB_DOWNLOAD=ok GH_STUB_DMG="$WORK/prev-98.dmg" \
+    with_stub env https_proxy="$NO_NET" no_proxy= NO_PROXY= GH_STUB_RELEASES="$(printf 'v99.0.0\nv98.0.0')" GH_STUB_DOWNLOAD=ok GH_STUB_DMG="$WORK/prev-98.dmg" \
         APPCAST_ASSET_BASE_URL="${ASSET_BASE:-$NO_NET}" SPARKLE_ED_KEY_FILE="$WORK/seed.key" "$@"
 }
 expect_fail "appcast: mismatched key file refused" "!= SUPublicEDKey in the packaged app" \
@@ -239,9 +243,11 @@ FEED_REPO="$(sed -n 's/^REPO="\(.*\)"$/\1/p' "$ROOT/update_appcast.sh")"
 SPLICE="$WORK/splice-root"
 ASSETS="$WORK/assets/$FEED_REPO/releases/download/v99.0.0"
 mkdir -p "$SPLICE" "$ASSETS"
-cp "$ROOT/update_appcast.sh" "$ROOT/appcast.xml" "$SPLICE/"
+cp "$ROOT/update_appcast.sh" "$ROOT/fetch_sparkle.sh" "$ROOT/appcast.xml" "$SPLICE/"
 ln -s "$ROOT/scripts" "$SPLICE/scripts"
+# Both vendored directories, stamp included, so the script's own fetch finds the pinned release and is a no-op.
 ln -s "$ROOT/.sparkle-tools" "$SPLICE/.sparkle-tools"
+ln -s "$ROOT/Frameworks" "$SPLICE/Frameworks"
 cp "$WORK/StatsBar-v99.0.0.dmg" "$ASSETS/"
 if ASSET_BASE="file://$WORK/assets" appcast_env "$SPLICE/update_appcast.sh" "$WORK/StatsBar-v99.0.0.dmg" \
        >/dev/null 2>"$WORK/err"; then
@@ -252,6 +258,23 @@ if ASSET_BASE="file://$WORK/assets" appcast_env "$SPLICE/update_appcast.sh" "$WO
 else
     bad "appcast: offline splice failed: $(cat "$WORK/err")"
 fi
+# A checkout vendored before the stamp existed: executable tools that nothing ever checked. The key file
+# matches, so only the fetch can stop them from being handed the key. They record being run at all, since
+# a refusal after the signing step would be too late.
+UNSTAMPED="$WORK/unstamped-root"
+mkdir -p "$UNSTAMPED/.sparkle-tools" "$UNSTAMPED/Frameworks/Sparkle.framework"
+cp "$ROOT/update_appcast.sh" "$ROOT/fetch_sparkle.sh" "$ROOT/appcast.xml" "$UNSTAMPED/"
+ln -s "$ROOT/scripts" "$UNSTAMPED/scripts"
+for tool in generate_keys sign_update generate_appcast; do
+    printf '#!/bin/bash\necho "$0" >> "%s"\n' "$WORK/unchecked-ran" > "$UNSTAMPED/.sparkle-tools/$tool"
+    chmod +x "$UNSTAMPED/.sparkle-tools/$tool"
+done
+if appcast_env "$UNSTAMPED/update_appcast.sh" "$WORK/StatsBar-v99.0.0.dmg" >/dev/null 2>"$WORK/err"; then
+    bad "appcast: tools without a stamp were accepted"
+elif [ -e "$WORK/unchecked-ran" ]; then bad "appcast: tools without a stamp were run: $(cat "$WORK/unchecked-ran")"
+elif ! grep -qF "the pinned Sparkle tools are not available" "$WORK/err"; then
+    bad "appcast: tools without a stamp refused for the wrong reason: $(cat "$WORK/err")"
+else ok "appcast: tools without a stamp never reach the signing step"; fi
 if cmp -s "$ROOT/appcast.xml" "$WORK/appcast.before"; then ok "appcast: appcast.xml untouched by refused runs"
 else bad "appcast: appcast.xml changed — restore it with git checkout -- appcast.xml"; fi
 
@@ -406,6 +429,144 @@ expect_ok   "pr: verified commit reported" "verified=true" \
     with_stub env GITHUB_REPOSITORY=o/r APPCAST_REPO_ROOT="$REPO_FIX" GH_STUB_VERIFIED=true "$PRS" v9.9.9
 expect_ok   "pr: unverified commit reported" "verified=false" \
     with_stub env GITHUB_REPOSITORY=o/r APPCAST_REPO_ROOT="$REPO_FIX" GH_STUB_VERIFIED=false "$PRS" v9.9.9
+
+# ── fetch_sparkle.sh (curl stubbed, throwaway root) ───────────────────────────────────────────────────
+# What this script unpacks is linked into the shipped app and signs with the Sparkle key, so both answers
+# are pinned here: what it refuses to unpack, and when it may skip the download. A copy runs in its own
+# root (the script works beside itself), so the real Frameworks/ is never the one replaced. The copy's
+# pinned hash is rewritten to the fixture's by sed rather than through an environment override: a script
+# whose check the environment can redirect would be a weaker check in the workflow that holds the key.
+FETCH_ROOT="$WORK/fetch-root"
+FETCH="$FETCH_ROOT/fetch_sparkle.sh"
+CURL_LOG="$WORK/curl.log"
+mkdir -p "$FETCH_ROOT" "$WORK/curl-bin" "$WORK/sparkle-src/Sparkle.framework/Versions/B" "$WORK/sparkle-src/bin"
+# FETCH_ARCHIVE is what the "server" returns. FETCH_CURL=fail leaves a partial file and exits as curl does
+# on an HTTP error, so a script that ignored the status would go on with that file.
+cat > "$WORK/curl-bin/curl" <<'STUB'
+#!/bin/bash
+echo "curl $*" >> "$CURL_LOG"
+out=
+while [ "$#" -gt 0 ]; do case "$1" in -o) out="$2"; shift ;; esac; shift; done
+if [ "${FETCH_CURL:-ok}" = fail ]; then
+    echo partial > "$out"; echo "curl: (22) The requested URL returned error: 503" >&2; exit 22
+fi
+cp "$FETCH_ARCHIVE" "$out"
+STUB
+chmod +x "$WORK/curl-bin/curl"
+echo new > "$WORK/sparkle-src/Sparkle.framework/Versions/B/Sparkle"
+ln -s B "$WORK/sparkle-src/Sparkle.framework/Versions/Current"
+for tool in generate_keys sign_update generate_appcast; do
+    printf '#!/bin/bash\necho new\n' > "$WORK/sparkle-src/bin/$tool"
+    chmod +x "$WORK/sparkle-src/bin/$tool"
+done
+tar -cJf "$WORK/sparkle-good.tar.xz" -C "$WORK/sparkle-src" Sparkle.framework bin
+# Same layout, one changed file: it unpacks perfectly, so only the hash can tell it from the good one.
+echo evil > "$WORK/sparkle-src/Sparkle.framework/Versions/B/Sparkle"
+tar -cJf "$WORK/sparkle-evil.tar.xz" -C "$WORK/sparkle-src" Sparkle.framework bin
+head -c 100 "$WORK/sparkle-good.tar.xz" > "$WORK/sparkle-short.tar.xz"
+GOOD_SHA="$(shasum -a 256 "$WORK/sparkle-good.tar.xz" | cut -d ' ' -f 1)"
+sed "s/^SPARKLE_SHA256=.*/SPARKLE_SHA256=\"$GOOD_SHA\"/" "$ROOT/fetch_sparkle.sh" > "$FETCH"
+chmod +x "$FETCH"
+
+# fetch_case <archive> [VAR=value...] — one run; output in fetch.out / err, downloads counted in CURL_LOG.
+fetch_case() {
+    local archive="$1"
+    shift
+    : > "$CURL_LOG"
+    env PATH="$WORK/curl-bin:$PATH" CURL_LOG="$CURL_LOG" FETCH_ARCHIVE="$archive" "$@" \
+        "$FETCH" >"$WORK/fetch.out" 2>"$WORK/err"
+}
+# vendor_old — an older Sparkle, as every checkout made before the stamp existed has it: no stamp.
+vendor_old() {
+    rm -rf "$FETCH_ROOT/Frameworks" "$FETCH_ROOT/.sparkle-tools"
+    mkdir -p "$FETCH_ROOT/Frameworks/Sparkle.framework/Versions/B" "$FETCH_ROOT/.sparkle-tools"
+    echo old > "$FETCH_ROOT/Frameworks/Sparkle.framework/Versions/B/Sparkle"
+    local tool
+    for tool in generate_keys sign_update generate_appcast; do
+        printf '#!/bin/bash\necho old\n' > "$FETCH_ROOT/.sparkle-tools/$tool"
+        chmod +x "$FETCH_ROOT/.sparkle-tools/$tool"
+    done
+}
+# vendored — "<framework> <sign_update>", each old, new or evil: which release each half came from.
+vendored() {
+    echo "$(cat "$FETCH_ROOT/Frameworks/Sparkle.framework/Versions/B/Sparkle" 2>/dev/null)" \
+         "$("$FETCH_ROOT/.sparkle-tools/sign_update" 2>/dev/null)"
+}
+# fetch_replaces <name> / fetch_skips <name> — a run against the good archive that must download and
+# vendor it, or must succeed without asking the network at all.
+fetch_replaces() {
+    if ! fetch_case "$WORK/sparkle-good.tar.xz"; then bad "$1: exited non-zero: $(cat "$WORK/err")"
+    elif [ ! -s "$CURL_LOG" ]; then bad "$1: nothing was downloaded, vendored is '$(vendored)'"
+    elif [ "$(vendored)" != "new new" ]; then bad "$1: vendored is '$(vendored)', want 'new new'"
+    else ok "$1"; fi
+}
+fetch_skips() {
+    if ! fetch_case "$WORK/sparkle-good.tar.xz"; then bad "$1: exited non-zero: $(cat "$WORK/err")"
+    elif [ -s "$CURL_LOG" ]; then bad "$1: downloaded again"
+    else ok "$1"; fi
+}
+# fetch_refuses <name> <stderr-substring> <archive> [VAR=value...] — over an older vendored copy: the run
+# fails, says why, and leaves both halves of that copy as they were.
+fetch_refuses() {
+    local name="$1" want="$2"
+    shift 2
+    vendor_old
+    if fetch_case "$@"; then bad "$name: exited 0, vendored is '$(vendored)'"
+    elif ! grep -qF -- "$want" "$WORK/err"; then bad "$name: stderr '$(cat "$WORK/err")' does not mention '$want'"
+    elif [ "$(vendored)" != "old old" ]; then bad "$name: the existing copy became '$(vendored)'"
+    else ok "$name"; fi
+}
+if grep -qE '^SPARKLE_SHA256="[0-9a-f]{64}"$' "$ROOT/fetch_sparkle.sh"; then ok "sparkle: a SHA-256 is pinned"
+else bad "sparkle: fetch_sparkle.sh pins no SHA-256"; fi
+# From an empty checkout, which is what every runner without a cache has: the archive below unpacks without
+# an error, so before the hash was pinned this run vendored it and exited 0.
+if fetch_case "$WORK/sparkle-evil.tar.xz"; then
+    bad "sparkle: an altered archive was vendored into an empty checkout: '$(vendored)'"
+elif [ -e "$FETCH_ROOT/Frameworks" ] || [ -e "$FETCH_ROOT/.sparkle-tools" ]; then
+    bad "sparkle: a refused archive left files behind"
+else ok "sparkle: an altered archive leaves an empty checkout empty"; fi
+fetch_replaces "sparkle: right hash is vendored into an empty checkout"
+if [ -L "$FETCH_ROOT/Frameworks/Sparkle.framework/Versions/Current" ]; then ok "sparkle: framework symlinks survive"
+else bad "sparkle: Versions/Current is not a symlink, which breaks the framework's signature"; fi
+fetch_skips    "sparkle: a second run stays off the network"
+fetch_refuses  "sparkle: wrong hash is refused before unpacking" "SHA-256 mismatch" "$WORK/sparkle-evil.tar.xz"
+fetch_refuses  "sparkle: truncated file is refused before unpacking" "SHA-256 mismatch" "$WORK/sparkle-short.tar.xz"
+fetch_refuses  "sparkle: failed download is reported" "could not download" "$WORK/sparkle-good.tar.xz" FETCH_CURL=fail
+vendor_old
+fetch_replaces "sparkle: a copy without a stamp is replaced"
+fetch_skips    "sparkle: the replaced copy is stamped"
+# Bumping either half of the pin alone must fetch again. The hash case is the one a version-only stamp
+# would miss: a version whose pin was corrected keeps its number.
+vendor_old
+echo "2.0.0 $GOOD_SHA" > "$FETCH_ROOT/.sparkle-tools/.vendored"
+fetch_replaces "sparkle: a stamp for another version is stale"
+PINNED_VERSION="$(sed -n 's/^SPARKLE_VERSION="\(.*\)"$/\1/p' "$ROOT/fetch_sparkle.sh")"
+vendor_old
+echo "$PINNED_VERSION 0000000000000000000000000000000000000000000000000000000000000000" \
+    > "$FETCH_ROOT/.sparkle-tools/.vendored"
+fetch_replaces "sparkle: a stamp for another hash is stale"
+rm -rf "$FETCH_ROOT/Frameworks"
+fetch_replaces "sparkle: a stamp without the framework is not trusted"
+rm -f "$FETCH_ROOT/.sparkle-tools/generate_keys"
+fetch_replaces "sparkle: a stamp without every tool is not trusted"
+# A run that dies while copying (disk full, Ctrl-C). It starts from a fitting stamp with the framework
+# gone, and fails only after the tools have landed: everything the skip looks at is then in place, so a
+# stamp that was kept, or written too early, would make the next run take the half-done copy for complete.
+mkdir -p "$WORK/cp-bin"
+cat > "$WORK/cp-bin/cp" <<'STUB'
+#!/bin/bash
+/bin/cp "$@" || exit
+case "${@: -1}" in .sparkle-tools/) echo "cp: No space left on device" >&2; exit 1 ;; esac
+STUB
+chmod +x "$WORK/cp-bin/cp"
+rm -rf "$FETCH_ROOT/Frameworks"
+if fetch_case "$WORK/sparkle-good.tar.xz" PATH="$WORK/cp-bin:$WORK/curl-bin:$PATH"; then
+    bad "sparkle: an interrupted copy exited 0"
+elif ! grep -qF "No space left on device" "$WORK/err"; then
+    bad "sparkle: interrupted copy failed for another reason: $(cat "$WORK/err")"
+elif [ -e "$FETCH_ROOT/.sparkle-tools/.vendored" ]; then bad "sparkle: an interrupted copy is stamped"
+else ok "sparkle: an interrupted copy is not stamped"; fi
+fetch_replaces "sparkle: the run after an interrupted one downloads again"
 
 # ── summary ───────────────────────────────────────────────────────────────────────────────────────────
 echo "$PASS passed, $FAILED failed"

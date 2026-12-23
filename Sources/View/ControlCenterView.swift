@@ -12,7 +12,7 @@
 //   • General       — Launch at login, backed by SMAppService via LoginItem.
 //
 // It observes every metric reader so the overview stays live, and forwards the popover's open/closed
-// state to every reader's setPanelOpen so they poll at their faster cadence while it's showing
+// state to every reader's setHubOpen so they poll at their faster cadence while it's showing
 // (Bluetooth in particular only polls while a panel is open).
 
 import SwiftUI
@@ -33,7 +33,7 @@ struct ControlCenterView: View {
     @ObservedObject var displays: DisplayReader
 
     /// Sparkle updater — backs the "Check for updates" button and the automatic-check toggle.
-    let updater: Updater
+    @ObservedObject var updater: Updater
 
     /// Opens a metric's own detail popover; supplied by AppDelegate.
     let openDetail: (StatMetric) -> Void
@@ -72,6 +72,10 @@ struct ControlCenterView: View {
                         .foregroundStyle(.secondary)
                 }
 
+            if let update = updater.announced {
+                updateRow(update)
+            }
+
             overview
 
             DisplaySection(displays: displays.displays)
@@ -94,6 +98,7 @@ struct ControlCenterView: View {
                 Text("Check for updates…").font(.system(size: 13))
             }
             .buttonStyle(.link)
+            .disabled(!updater.canCheckForUpdates)
 
             Divider()
 
@@ -108,6 +113,27 @@ struct ControlCenterView: View {
         .frame(width: 300)
         .fixedSize(horizontal: false, vertical: true)
         .background(WindowVisibilityReporter(onChange: setPanelOpen))
+    }
+
+    // MARK: Update
+
+    /// The only sign a scheduled check leaves besides the dot on the hub's glyph. Clicking runs a
+    /// user check, which is what opens the update window.
+    private func updateRow(_ update: AnnouncedUpdate) -> some View {
+        Button(action: checkForUpdates) {
+            HStack(spacing: 10) {
+                Image(systemName: "arrow.down.circle.fill").font(.system(size: 14)).frame(width: 20)
+                Text(update.isCritical ? "Critical update \(update.version)" : "Update \(update.version) available")
+                    .fontWeight(.semibold)
+                Spacer(minLength: 8)
+                Image(systemName: "chevron.right").font(.system(size: 10, weight: .semibold))
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .font(.system(size: 13))
+        .foregroundStyle(update.isCritical ? Color.red : Color.accentColor)
+        .disabled(!updater.canCheckForUpdates)
     }
 
     // MARK: Overview
@@ -231,7 +257,7 @@ struct ControlCenterView: View {
     // MARK: Actions
 
     /// The overview readers seen through their shared control surface, so Refresh and the
-    /// panel-open forwarding below drive them in one loop instead of naming each by hand. (Reading
+    /// hub-open forwarding below drive them in one loop instead of naming each by hand. (Reading
     /// each reader's typed `.info` still goes through the @ObservedObject properties above.)
     private var readers: [any MetricReader] { [battery, cpu, gpu, memory, network, bluetooth] }
 
@@ -247,7 +273,7 @@ struct ControlCenterView: View {
     /// back to their idle cadence when it closes). Bluetooth only polls while a panel is open, so
     /// this is what keeps its device count current in the overview.
     private func setPanelOpen(_ open: Bool) {
-        readers.forEach { $0.setPanelOpen(open) }
+        readers.forEach { $0.setHubOpen(open) }
     }
 }
 

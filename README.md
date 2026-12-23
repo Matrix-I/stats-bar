@@ -108,7 +108,8 @@ that script explains how to create the certificate.
 ### Phones
 
 iPhone/iPad is auto-detected over **USB or Wi-Fi** (the "📱 iPhone / iPad (USB / Wi-Fi)" section), using the
-same `libimobiledevice` mechanism as the CLI. Android is read over USB with `adb`.
+same `libimobiledevice` mechanism as the CLI. Android is read over USB with `adb`, which runs only
+while the Battery popover is open, or "Show Android in menu bar" is on and the Battery item is shown.
 
 ```bash
 brew install libimobiledevice     # iPhone / iPad

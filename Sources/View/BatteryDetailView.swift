@@ -136,12 +136,12 @@ struct BatteryDetailView: View {
         .background(WindowVisibilityReporter(
             onChange: { open in
                 reader.setPanelOpen(open)
-                // Tell the phone readers this popover (their only consumer) is open, so they poll at
-                // ~1 Hz while it's visible and drop to a slower cadence when it's closed and the phone
-                // menu-bar glyph is off. The iPhone reader also starts a read on the opening edge; the
-                // note that used to sit here said it deliberately did not, to keep a slow read from
-                // landing mid-animation, but what that bought was a popover that opened on a row missing
-                // Temperature / Voltage / Charging with and grew ~1.1 s later. See
+                // Tell the phone readers this popover (their only consumer) is open, so they poll at ~1 Hz
+                // while it's visible. Closed with its menu-bar glyph off, the iPhone reader drops to a
+                // slower cadence and the Android one stops. The iPhone reader also starts a read on the
+                // opening edge; the note that used to sit here said it deliberately did not, to keep a slow
+                // read from landing mid-animation, but what that bought was a popover that opened on a row
+                // missing Temperature / Voltage / Charging with and grew ~1.1 s later. See
                 // IOSDeviceReader.setPanelOpen.
                 iosReader.setPanelOpen(open)
                 androidReader.setPanelOpen(open)
@@ -509,9 +509,6 @@ struct BatteryDetailView: View {
                 }
             } else if let status = androidReader.statusMessage {
                 Text(status).font(.caption2).foregroundStyle(.secondary)
-            } else if androidReader.devices.isEmpty {
-                Text("No devices connected.")
-                    .font(.caption2).foregroundStyle(.secondary)
             } else {
                 VStack(alignment: .leading, spacing: 10) {
                     ForEach(androidReader.devices) { device in
@@ -521,7 +518,7 @@ struct BatteryDetailView: View {
                 }
             }
         }
-        // No .onAppear refresh — background timer keeps the cache warm; opening just shows it.
+        // No .onAppear refresh — the read on open is driven off the window's visibility; see setPanelOpen.
     }
 
     // Pinned below the scroll area — never scrolls away, so the menu-bar toggles and Refresh/Quit
