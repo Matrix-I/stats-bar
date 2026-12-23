@@ -15,7 +15,8 @@
 set -uo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 ROOT="$(cd "$HERE/../.." && pwd)"
-WORK="$(mktemp -d)"
+# Checked by hand, as there is no set -e here: an empty WORK would put every fixture path directly under /.
+WORK="$(mktemp -d)" || { echo "test.sh: mktemp -d failed, so there is nowhere to put the fixtures" >&2; exit 2; }
 trap 'rm -rf "$WORK"' EXIT
 export OPENSSL="${OPENSSL:-openssl}"
 # Checked up front: with LibreSSL every Ed25519 case below would fail with messages about the keys, not
