@@ -170,6 +170,30 @@ struct ThroughputTrackerTests {
         #expect(r.downloadTotal == 2_000)   // still measured from the baseline of 1_000
     }
 
+    @Test("totals keep counting past 4 GiB, and a restart after that still rebaselines")
+    func totalsPassFourGibibytesAndThenRestart() {
+        // The app once read counters that started again at 2^32, which looked exactly like a restart
+        // and zeroed the session. With the real ones, crossing that line is ordinary traffic, and only
+        // a counter that actually drops starts the session over.
+        let line: UInt64 = 1 << 32
+        var t = ThroughputTracker()
+        t.prime(with: Self.sample(rx: line - 1_000, tx: line - 500), atNanoseconds: 0)
+        let past = t.update(with: Self.sample(rx: line + 2_000, tx: line + 1_500),
+                            atNanoseconds: Self.second)
+        #expect(past.downloadTotal == 3_000)
+        #expect(past.uploadTotal == 2_000)
+        #expect(past.downloadRate == 3_000)
+        #expect(past.uploadRate == 2_000)
+
+        let restarted = t.update(with: Self.sample(rx: 400, tx: 300), atNanoseconds: 2 * Self.second)
+        #expect(restarted.downloadTotal == 0)
+        #expect(restarted.uploadTotal == 0)
+
+        let next = t.update(with: Self.sample(rx: 900, tx: 400), atNanoseconds: 3 * Self.second)
+        #expect(next.downloadTotal == 500)
+        #expect(next.uploadTotal == 100)
+    }
+
     // MARK: Disconnection
 
     @Test("losing the interface zeroes the rate but keeps the session totals")
