@@ -7,8 +7,9 @@ import Foundation
 import AppKit
 
 /// One row of the RAM tab's TOP PROCESSES table: a process's display name, app icon (nil for
-/// daemons/helpers that own no NSRunningApplication) and its resident memory in bytes (from `ps rss`,
-/// resident set size — a close, no-privilege proxy for Activity Monitor's "Memory" column).
+/// daemons/helpers that own no NSRunningApplication) and its memory in bytes: phys_footprint, what
+/// Activity Monitor's "Memory" column shows, or the resident set size from `ps` for a process we are
+/// not allowed to inspect (see ProcessMemoryRanking).
 struct MemoryProcess: Identifiable {
     let pid: Int
     let name: String
@@ -37,7 +38,7 @@ struct MemoryInfo {
     var buckets = MemoryBuckets()
     var pressure: MemoryPressure = .normal   // authoritative macOS pressure level (set by the reader)
 
-    // The heaviest memory consumers right now (from `ps`, popover-only — see MemoryReader).
+    // The heaviest memory consumers right now (listed by `ps`, popover-only — see MemoryReader).
     var topProcesses: [MemoryProcess] = []
 
     // Read-only forwards, so the panels and the menu-bar label keep reading `info.free` rather than
