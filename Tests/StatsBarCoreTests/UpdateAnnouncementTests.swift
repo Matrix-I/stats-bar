@@ -68,3 +68,35 @@ struct UpdateAnnouncementTests {
         #expect(!critical.allowsSkip)
     }
 }
+
+// Sparkle answers "no update found" both for a current copy and for a Mac the newest release rules
+// out, and the window used to say "You're up to date" for both.
+@Suite("Blocked update")
+struct BlockedUpdateTests {
+    private func blocked(_ reason: BlockedUpdate.Reason) -> BlockedUpdate {
+        BlockedUpdate(version: "v2.16.0", reason: reason)
+    }
+
+    @Test("Names the newer version and never claims to be up to date", arguments: BlockedUpdate.Reason.allCases)
+    func namesVersion(_ reason: BlockedUpdate.Reason) {
+        let update = blocked(reason)
+        #expect(update.headline == "New version not available for this Mac")
+        #expect(update.message.contains("StatsBar v2.16.0"))
+        let text = (update.headline + " " + update.message).lowercased()
+        #expect(!text.contains("up to date"))
+        #expect(!text.contains("latest version"))
+    }
+
+    @Test("Each reason says why, in its own words")
+    func reasonsDiffer() {
+        #expect(blocked(.needsAppleSilicon).message.contains("Apple silicon"))
+        #expect(blocked(.systemTooOld).message.contains("needs a newer version of macOS"))
+        #expect(blocked(.systemTooNew).message.contains("as new as the one this Mac is running"))
+        #expect(Set(BlockedUpdate.Reason.allCases.map { blocked($0).message }).count == 3)
+    }
+
+    @Test("An Intel Mac is told to build from source")
+    func buildFromSource() {
+        #expect(blocked(.needsAppleSilicon).message.contains("build it from source"))
+    }
+}

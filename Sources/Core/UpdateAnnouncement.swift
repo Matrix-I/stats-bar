@@ -47,3 +47,33 @@ func announcedUpdate(after result: UpdateCheckResult, userInitiated: Bool,
     if userInitiated && current == nil { return nil }
     return update
 }
+
+/// A newer release in the feed that this Mac cannot install. Sparkle reports it as "no update
+/// found", the same as being current, so the window has to be told the two apart or it claims an
+/// outdated copy is the latest one.
+struct BlockedUpdate: Equatable {
+    enum Reason: CaseIterable {
+        case needsAppleSilicon, systemTooOld, systemTooNew
+    }
+
+    /// As shown to the user, e.g. "v2.16.0".
+    let version: String
+    let reason: Reason
+
+    var headline: String { "New version not available for this Mac" }
+
+    var message: String {
+        switch reason {
+        // Nothing the user changes on an Intel Mac makes this release run, so name the way out.
+        case .needsAppleSilicon:
+            return "StatsBar \(version) is only released for Apple silicon. On an Intel Mac, build it "
+                + "from source to update."
+        // No "update macOS": the Mac may not be able to run the newer one.
+        case .systemTooOld:
+            return "StatsBar \(version) needs a newer version of macOS than this Mac is running."
+        case .systemTooNew:
+            return "StatsBar \(version) is not released for a version of macOS as new as the one this "
+                + "Mac is running."
+        }
+    }
+}
