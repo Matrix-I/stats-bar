@@ -8,9 +8,11 @@ cd "$(dirname "$0")"
 APP=StatsBar
 VOL="$APP"
 
-# 0. Never package a red suite. This is the only real gate on the release path: CI reports on pushes
-#    to main but does not block them, and update_appcast.sh publishes straight to the feed that every
-#    installed copy polls, so there is no staging step between a bad build and users.
+# 0. Never package a red suite. This is the test gate on the release path: release.yml runs this script
+#    on the tagged commit and does not ask what CI said about it, and a hand run has nothing else in front
+#    of it. The human steps that follow (publishing the draft, merging the Appcast workflow's PR) run no
+#    test of the app, so a bad build that gets past here is only a review away from the feed that every
+#    installed copy polls.
 #
 #    The bare exit code is not enough, for the reason ci.yml gives about its own copy of this check: a
 #    test target that compiles but contains no tests exits 0, so "everything passed" and "nothing ran"
@@ -49,9 +51,10 @@ DMG="$APP-v$SHORT_VERSION.dmg"
 # unexamined until the cut — the exact moment this check exists to be earlier than.
 #
 # update_appcast.sh asserts the same thing and keeps doing so; it reads the bundle inside the DMG, which
-# need not be the one this run built. But that is step 5 of the release, AFTER `gh release create` has
-# published the tag, the release page and the asset. Failing there means deleting a published release
-# from an account only one person can write to. Failing here costs one line and a rebuild.
+# need not be the one this run built. But that is step 4 of the release (CLAUDE.md, "Cutting a release"):
+# release.yml only drafts the release, and appcast.yml runs update_appcast.sh once a person has published
+# it, with its tag, release page and asset. Failing there means deleting a published release from an
+# account only one person can write to. Failing here costs one line and a rebuild.
 #
 # Reachable because a fixes-only cut changes the NUMBER, not just the suffix: ee29c9a took
 # 2.12.0-SNAPSHOT straight to 2.11.1 and a41ad97 took 2.13.0-SNAPSHOT to 2.12.2, both two-line edits,
@@ -113,22 +116,25 @@ esac
 # user already on v2.11.1 or later, who then lose the Wi-Fi network name and their accessory battery
 # levels until each of them re-grants by hand. There is no way to push that back from this end.
 #
-# Nothing downstream would have caught it: `codesign --verify` passes on an ad-hoc signature by design —
-# that is what it is for — and update_appcast.sh never looks at the identity at all. CLAUDE.md records
-# that this already happened once in the other direction, the identity moving from ad-hoc to StatsBar
-# Local at v2.11.1 with nobody noticing for two releases.
+# `codesign --verify` will not catch it: it passes on an ad-hoc signature by design — that is what it is
+# for. update_appcast.sh does compare the identity with the previous release and refuses an ad-hoc app
+# (scripts/release/check_previous_identity.sh), with no override, but only once the DMG has been uploaded
+# to a release. Refusing here stops it before there is anything to upload. CLAUDE.md records that the
+# identity already moved once unseen, in the other direction: from ad-hoc to StatsBar Local at v2.11.1,
+# with nobody noticing for two releases.
 #
 # The gate belongs HERE and deliberately not in build_app.sh: a contributor without the certificate must
-# still be able to build and run the app. They simply cannot cut a release with it. The override exists
-# for the one legitimate case, a maintainer who has genuinely lost the certificate and accepts what it
-# costs their users, and it has to be typed out in full so it cannot happen by accident.
+# still be able to build and run the app. They simply cannot cut a release with it. The override only gets
+# an ad-hoc DMG packaged, for someone who accepts what installing it costs: update_appcast.sh still refuses
+# it, so it cannot enter the appcast. It has to be typed out in full so it cannot happen by accident.
 if [ "$SIGNED_AS" = "ad-hoc" ] && [ "${STATSBAR_ALLOW_ADHOC_DMG:-0}" != "1" ]; then
     echo "❌ $APP.app is ad-hoc signed — refusing to package a release DMG." >&2
     echo "   The identity is the TCC designated requirement, so this would reset Location and" >&2
     echo "   Bluetooth permissions for every user on v2.11.1 or later, each of whom would have to" >&2
     echo "   grant them again by hand." >&2
     echo "   Fix: create the 'StatsBar Local' certificate (see build_app.sh's signing header), or set" >&2
-    echo "   STATSBAR_SIGN_IDENTITY to one that exists. To ship ad-hoc anyway, knowing the above:" >&2
+    echo "   STATSBAR_SIGN_IDENTITY to one that exists. To package an ad-hoc DMG anyway, knowing the above" >&2
+    echo "   and that update_appcast.sh will refuse to add it to the appcast:" >&2
     echo "   STATSBAR_ALLOW_ADHOC_DMG=1 ./build_dmg.sh" >&2
     exit 1
 fi
