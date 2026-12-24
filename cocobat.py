@@ -58,6 +58,15 @@ def parse_ioreg(raw):
     return reg if isinstance(reg, dict) else None
 
 
+def number(reg, key):
+    """reg[key] when it can be a figure, else None, so that it reads like a missing key."""
+    v = reg.get(key)
+    # A readable plist can still hold any type here. The exact type test keeps bool, a subclass of
+    # int, out. The range is what a plist integer from a device can be, and it also rejects nan and
+    # inf without math.isfinite, which raises on a huge int.
+    return v if type(v) in (int, float) and -(2 ** 63) <= v < 2 ** 64 else None
+
+
 def fix_signed(v):
     """IOKit sometimes returns negative numbers as unsigned 32/64-bit (e.g. Amperage)."""
     if v is None:
@@ -230,22 +239,24 @@ def read_ios():
                             "unlock the device + tap Trust, then try again.")
             results.append(dev)
             continue
-        design = reg.get("DesignCapacity") or 0
-        maxcap = (reg.get("AppleRawMaxCapacity")
-                  or reg.get("NominalChargeCapacity") or 0)
-        cur = reg.get("AppleRawCurrentCapacity") or 0
-        temp = fix_signed(reg.get("Temperature"))
+        design = number(reg, "DesignCapacity") or 0
+        maxcap = (number(reg, "AppleRawMaxCapacity")
+                  or number(reg, "NominalChargeCapacity") or 0)
+        cur = number(reg, "AppleRawCurrentCapacity") or 0
+        temp = fix_signed(number(reg, "Temperature"))
+        volt = number(reg, "Voltage")
+        serial = reg.get("Serial")
 
         dev.update({
-            "serial": reg.get("Serial") or "",
+            "serial": serial if isinstance(serial, str) else "",
             "design_mAh": design or None,
             "full_charge_mAh": maxcap or None,
             "current_mAh": cur or None,
             "health_pct": round(maxcap / design * 100, 1) if design and maxcap else None,
             "charge_pct": round(cur / maxcap * 100, 1) if maxcap and cur else None,
-            "cycle_count": reg.get("CycleCount"),
+            "cycle_count": number(reg, "CycleCount"),
             "temperature_c": round(temp / 100.0, 1) if temp else None,
-            "voltage_v": round(reg.get("Voltage") / 1000.0, 2) if reg.get("Voltage") else None,
+            "voltage_v": round(volt / 1000.0, 2) if volt else None,
         })
         results.append(dev)
     return results
