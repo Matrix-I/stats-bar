@@ -99,7 +99,12 @@ struct AndroidBatteryReading: Equatable {
     init(fields bat: [String: String]) {
         let level = Int(bat["level"] ?? "")
         let scale = Int(bat["scale"] ?? "") ?? 100
-        if let level, scale > 0 { levelPercent = level * 100 / scale }
+        // Both figures are whatever the phone printed. A level outside the scale is not a share of it, so
+        // it counts as missing; one inside it can still be too large for `level * 100`, which would trap,
+        // so the product is taken at full width. The quotient is at most 100.
+        if let level, scale > 0, (0...scale).contains(level) {
+            levelPercent = scale.dividingFullWidth(level.multipliedFullWidth(by: 100)).quotient
+        }
         if let counterUah = Int(bat["Charge counter"] ?? ""), counterUah > 0 {
             currentCapacity = counterUah / 1000   // µAh → mAh
         }
