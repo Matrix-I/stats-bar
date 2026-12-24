@@ -2,9 +2,8 @@
 // only way to read real Apple-Silicon frequencies without sudo (powermetrics needs root).
 //
 // It subscribes ONCE to the "CPU Complex Performance States" channels, then each sample() diffs the
-// residency counters against the previous sample and computes, per cluster, the active-residency-
-// weighted average frequency — i.e. of the time the cluster was NOT idle, the mean of the DVFS-state
-// frequencies weighted by how long it sat in each. The state index → MHz mapping comes from the
+// residency counters against the previous sample and hands the result to CPUFrequencyAverage (in Core,
+// where the arithmetic can be tested). The state index → MHz mapping comes from the
 // pmgr node's "voltage-states" tables (voltage-states1 = efficiency, voltage-states5 = performance),
 // where each 8-byte entry is (rawPeriod, voltage) little-endian and MHz = 65_536_000 / rawPeriod
 // (verified against the M1 Pro's known 600–2064 / 600–3228 MHz ranges).
@@ -18,13 +17,7 @@ import Foundation
 import IOKit
 
 final class CPUFrequency {
-    struct Reading {
-        let allMHz: Double
-        let efficiencyMHz: Double
-        let performanceMHz: Double
-        /// nil on chips without a Super tier.
-        let superMHz: Double?
-    }
+    typealias Reading = CPUFrequencyReading
 
     private(set) var isAvailable = false
 
@@ -53,9 +46,7 @@ final class CPUFrequency {
 
     private var eTable: [Double] = []   // efficiency-cluster DVFS frequencies (MHz), index-aligned
     private var pTable: [Double] = []   // performance-cluster DVFS frequencies (MHz)
-    /// Three-tier chips (M6: Super PCPU + Performance MCPU cores sharing one PACC cluster) can't be
-    /// told apart from the per-cluster channels, so they're read from the per-core group instead,
-    /// where the channel name carries the tier (EACC_ECPU0, PACC0_PCPU0, PACC0_MCPU2).
+    /// Whether the channels are per core rather than per cluster — see CPUFrequencyAverage.perCore.
     private var perCore = false
 
     init() {
@@ -131,60 +122,15 @@ final class CPUFrequency {
     private func compute(delta: CFDictionary) -> Reading? {
         guard let iterate, let getName, let stateCount, let stateName, let stateResidency else { return nil }
 
-        var effWeighted = 0.0, effActive = 0.0
-        var perfWeighted = 0.0, perfActive = 0.0
-        var superWeighted = 0.0, superActive = 0.0
-        let perCore = self.perCore
-        let eTable = self.eTable, pTable = self.pTable
-
+        var average = CPUFrequencyAverage(efficiencyTable: eTable, performanceTable: pTable, perCore: perCore)
         iterate(delta, { ch in
-            let name = getName(ch)?.takeUnretainedValue() as String? ?? ""
-            // Per-cluster channels that track IDLE are the "*CPU" ones; skip the "*CPM" complex
-            // variants (which report IDLE = 0 and a different distribution).
-            // Per-core names: Efficiency = ECPU, Performance = MCPU, Super = PCPU. The per-cluster
-            // names (older chips) are plain ECPU* / PCPU*, where PCPU is the Performance tier.
-            let isEff = perCore ? name.contains("ECPU") : name.hasPrefix("ECPU")
-            let isSuper = perCore && name.contains("PCPU")
-            let isPerf = perCore ? name.contains("MCPU") : name.hasPrefix("PCPU")
-            guard isEff || isPerf || isSuper else { return 0 }
-            let table = isEff ? eTable : pTable
-            // max(0,) because this is a private symbol dlsym'd out of libIOReport, declared in no
-            // header, and it returns a SIGNED Int32 — which is how a C API says "I can fail". Handing
-            // a negative straight to `0..<count` fails Range's lowerBound <= upperBound precondition,
-            // and that precondition is a trap: the app dies rather than skipping the channel. The
-            // whole file is already written on the premise that this interface may withdraw at any
-            // macOS release — every symbol is optional and every miss degrades to nil — so accepting
-            // its return value unexamined was the one place that premise was not honoured.
-            let count = max(0, stateCount(ch))
-            for i in 0..<count {
-                let sn = stateName(ch, i)?.takeUnretainedValue() as String? ?? ""
-                guard let idx = Self.dvfsIndex(sn), idx < table.count else { continue }  // skips IDLE/OFF/DOWN
-                let r = Double(stateResidency(ch, i))
-                if isEff { effWeighted += r * table[idx]; effActive += r }
-                else if isSuper { superWeighted += r * table[idx]; superActive += r }
-                else     { perfWeighted += r * table[idx]; perfActive += r }
-            }
+            average.add(channel: getName(ch)?.takeUnretainedValue() as String? ?? "",
+                        stateCount: { stateCount(ch) },
+                        stateName: { stateName(ch, $0)?.takeUnretainedValue() as String? ?? "" },
+                        residency: { stateResidency(ch, $0) })
             return 0
         })
-
-        let eff = effActive > 0 ? effWeighted / effActive : 0
-        let perf = perfActive > 0 ? perfWeighted / perfActive : 0
-        let sup: Double? = superActive > 0 ? superWeighted / superActive : (perCore ? 0 : nil)
-        let totalActive = effActive + perfActive + superActive
-        let all = totalActive > 0 ? (effWeighted + perfWeighted + superWeighted) / totalActive : 0
-        return Reading(allMHz: all, efficiencyMHz: eff, performanceMHz: perf, superMHz: sup)
-    }
-
-    /// DVFS state names look like "V<n>P<m>"; n is the index into the voltage-states table. Non-DVFS
-    /// states ("IDLE", "OFF", "DOWN") don't start with a "V<digit>" and return nil, so they're
-    /// excluded from the active-frequency average.
-    private static func dvfsIndex(_ name: String) -> Int? {
-        guard name.hasPrefix("V"), let second = name.dropFirst().first, second.isNumber else { return nil }
-        var digits = ""
-        for c in name.dropFirst() {
-            if c.isNumber { digits.append(c) } else { break }
-        }
-        return Int(digits)
+        return average.reading
     }
 
     /// The pmgr node's voltage-states table for a cluster: 8-byte (rawPeriod, voltage) entries,
