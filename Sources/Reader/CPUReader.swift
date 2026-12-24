@@ -11,9 +11,10 @@
 // cores) and watching exactly cores 0–1 peg. The counts per cluster are sysctl's
 // hw.perflevelN.logicalcpu.
 //
-// Like the other readers, work is gated on the popover being open only where it costs something:
-// the SMC temperature read is skipped while closed (the menu bar only needs the usage %), but the
-// load sample always runs so the menu-bar percentage stays live.
+// Like the other readers, work is gated on this reader's own popover being open where it costs
+// something: the SMC temperature read, the `ps` spawn and the frequency sample are skipped otherwise
+// (the menu bar and the Control Center show only the usage %), but the load sample always runs so
+// that percentage stays live.
 
 import Foundation
 import Combine
@@ -24,11 +25,12 @@ final class CPUReader: ObservableObject {
     @Published var info = CPUInfo()
 
     private lazy var poll = PollingTimer { [weak self] in self?.refresh() }
-    // "Is anyone looking?" — the detail popover is open, or the CPU menu-bar item is visible. With
-    // neither, nothing shows the data, so the reader stops polling (see applyCadence). itemVisible
-    // defaults true to match AppDelegate's lenient "absent key ⇒ shown" default; `polling` tracks
-    // whether the timer is currently running so a resume-from-stop can re-prime the delta baseline.
-    private var panelOpen = false
+    // "Is anyone looking?" — the detail popover or the Control Center is open (see PanelAudience), or
+    // the CPU menu-bar item is visible. With none of them, nothing shows the data, so the reader stops
+    // polling (see applyCadence). itemVisible defaults true to match AppDelegate's lenient "absent
+    // key ⇒ shown" default; `polling` tracks whether the timer is currently running so a
+    // resume-from-stop can re-prime the delta baseline.
+    private var audience = PanelAudience()
     private var itemVisible = true
     private var polling = false
     private let smc = SMC.shared
@@ -44,14 +46,14 @@ final class CPUReader: ObservableObject {
     private let tempKeys: [String]
 
     // Top-processes list: read via `ps` on a background queue (it blocks briefly), at most once a
-    // second, only while the panel is open. Cached so the 1 Hz load path can republish it without
+    // second, only while the popover is open. Cached so the 1 Hz load path can republish it without
     // re-running ps. cachedTop is touched on the main thread only.
     private var cachedTop: [ProcessSample] = []
     private lazy var topRead = ThrottledBackgroundValue<[ProcessSample]>(label: "CPUReader.top", every: 1)
     nonisolated private static let topCount = 6
 
     private static let idleInterval: TimeInterval = 2   // menu-bar % only
-    private static let activeInterval: TimeInterval = 1 // live readout while the panel is open
+    private static let activeInterval: TimeInterval = 1 // live readout while the popover or hub is open
     // Low Power Mode: back the menu-bar-only poll off further. The user has explicitly asked macOS to
     // trade responsiveness for battery, and a background sampler is exactly the sort of thing that
     // should take the hint — a stats app that ignores it is working against its own subject.
@@ -91,10 +93,10 @@ final class CPUReader: ObservableObject {
         }
     }
 
-    /// Poll fast while the panel is visible (and read temperature); drop to the lazy menu-bar-only
+    /// Poll fast while the popover is visible (and read its detail); drop to the lazy menu-bar-only
     /// cadence when it closes, or stop entirely if the menu-bar item is also hidden (see applyCadence).
     func setPanelOpen(_ open: Bool) {
-        panelOpen = open
+        audience.popover = open
         applyCadence()
         if open {
             // The IOReport frequency baseline is stale between popover sessions (it only samples while
@@ -104,24 +106,32 @@ final class CPUReader: ObservableObject {
         }
     }
 
-    /// Driven by AppDelegate off the "showCPUItem" toggle. When the item is hidden and the popover is
-    /// closed, nothing shows the CPU — stop reading; when it's shown again, repaint now.
+    /// Called by the Control Center, which shows the usage figure and nothing else from this reader.
+    func setHubOpen(_ open: Bool) {
+        audience.hub = open
+        applyCadence()
+        if open { refresh() }
+    }
+
+    /// Driven by AppDelegate off the "showCPUItem" toggle. When the item is hidden and the popover and
+    /// the Control Center are closed, nothing shows the CPU — stop reading; when it's shown again,
+    /// repaint now.
     func setItemVisible(_ visible: Bool) {
         guard visible != itemVisible else { return }
         itemVisible = visible
         applyCadence()
-        if visible && !panelOpen { refresh() }
+        if visible && !audience.isWatched { refresh() }
     }
 
-    /// Poll cadence from the two visibility signals: fast in the popover, lazy for the menu-bar glyph
+    /// Poll cadence from the visibility signals: fast in the popover or hub, lazy for the menu-bar glyph
     /// alone, stopped when neither shows the data. Resuming after a full stop clears the usage-delta
     /// baseline (tick sampling paused, so it's stale), so the first reading re-primes rather than
     /// averaging over the whole idle gap.
     private func applyCadence() {
-        let shouldPoll = panelOpen || itemVisible
+        let shouldPoll = audience.isWatched || itemVisible
         if shouldPoll && !polling { prevTicks = nil }
         polling = shouldPoll
-        if panelOpen { poll.schedule(every: Self.activeInterval) }
+        if audience.isWatched { poll.schedule(every: Self.activeInterval) }
         else if itemVisible {
             poll.schedule(every: ProcessInfo.processInfo.isLowPowerModeEnabled
                           ? Self.lowPowerIdleInterval : Self.idleInterval)
@@ -130,8 +140,8 @@ final class CPUReader: ObservableObject {
     }
 
     func refresh() {
-        // Nothing displays the CPU when the popover is closed and the item is hidden — skip the read.
-        guard panelOpen || itemVisible else { return }
+        // Nothing displays the CPU when popover and hub are closed and the item is hidden — skip the read.
+        guard audience.isWatched || itemVisible else { return }
         guard let cur = sampleTicks() else { return }
 
         var out = CPUInfo()
@@ -158,7 +168,7 @@ final class CPUReader: ObservableObject {
         // Temperature only matters inside the popover — skip the SMC reads while it's closed. One
         // reading per die zone, kept in key order so the CORE TEMPERATURES cells stay put between
         // ticks instead of reshuffling as zones overtake each other.
-        if panelOpen, !tempKeys.isEmpty {
+        if audience.wantsDetail, !tempKeys.isEmpty {
             let vals = tempKeys.compactMap { smc.readFloat($0) }.filter { $0 > 0 && $0 < 130 }
             if !vals.isEmpty {
                 out.coreTemperaturesC = vals
@@ -167,12 +177,12 @@ final class CPUReader: ObservableObject {
         }
 
         // Top processes — also popover-only; publish the last list we have.
-        if panelOpen { maybeReadTopProcesses() }
+        if audience.wantsDetail { maybeReadTopProcesses() }
         out.topProcesses = cachedTop
 
         // Frequency (IOReport) — popover-only; the first sample after opening primes the baseline
         // and returns nil, so the value lands one tick later. Keep the last reading meanwhile.
-        if panelOpen, frequency.isAvailable, let r = frequency.sample() { cachedFreq = r }
+        if audience.wantsDetail, frequency.isAvailable, let r = frequency.sample() { cachedFreq = r }
         out.allFrequencyMHz = cachedFreq?.allMHz
         let rows = cachedFreq.map {
             clusters.clockRows(efficiencyMHz: $0.efficiencyMHz, performanceMHz: $0.performanceMHz,

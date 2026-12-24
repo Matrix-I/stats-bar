@@ -1,8 +1,9 @@
 // NetworkReader.swift — the ObservableObject behind the Network tab. It owns one NetworkInfo and
-// keeps it fresh from three cadences. It polls only while the rate is shown — the popover is open, or
-// the Network menu-bar item is visible — and stops entirely otherwise (the Control Center counts as a
-// popover for this); the ping and public-IP lookup run only while the Network popover itself is open,
-// as NetworkProbePolicy (Sources/Core) decides:
+// keeps it fresh from three cadences. It polls only while the rate is shown — the popover or the
+// Control Center is open, or the Network menu-bar item is visible — and stops entirely otherwise. The
+// Control Center counts for the rate alone: interface detail and top processes are read, and the ping
+// and public-IP lookup run, only while the Network popover itself is open (NetworkProbePolicy, in
+// Sources/Core, decides the last two):
 //   • ~1 Hz  local reads   — interface, addresses, DNS, Wi-Fi radio, byte counters → totals + rates
 //   • ~3 s   latency ping   — a short ICMP burst to a public host → latency / jitter / reachability
 //   • ~5 min public IP      — only if the user leaves "Show public IP" on; sooner on another network
@@ -33,15 +34,11 @@ final class NetworkReader: NSObject, ObservableObject {
     // re-fires as a full read so the popover's detail rows aren't left blank until the next tick.
     private var pendingFull = false
     private var isPinging = false
-    // "Is anyone looking?" — a popover is open (this reader's own, or the Control Center, which shows
-    // the rates), or the Network menu-bar item is visible (its
-    // glyph shows the live rate). With neither, nothing shows the rate, so the reader stops polling
-    // (see applyCadence). itemVisible defaults true to match AppDelegate's lenient "absent ⇒ shown".
-    // Kept apart because only the Network popover may send anything (see NetworkProbePolicy), and
-    // because the two report their closing and opening in no fixed order.
-    private var popoverOpen = false
-    private var hubOpen = false
-    private var panelOpen: Bool { popoverOpen || hubOpen }
+    // "Is anyone looking?" — this reader's popover or the Control Center, which shows the rates, is
+    // open (see PanelAudience), or the Network menu-bar item is visible (its glyph shows the live
+    // rate). With none of them, nothing shows the rate, so the reader stops polling (see
+    // applyCadence). itemVisible defaults true to match AppDelegate's lenient "absent ⇒ shown".
+    private var audience = PanelAudience()
     private var itemVisible = true
     private lazy var poll = PollingTimer { [weak self] in self?.tick() }
 
@@ -102,21 +99,25 @@ final class NetworkReader: NSObject, ObservableObject {
 
     /// Called by the Network popover's visibility reporter.
     func setPanelOpen(_ open: Bool) {
-        popoverOpen = open
+        audience.popover = open
+        // A forced lookup belongs to the popover that asked for it. Only a full read clears it, and
+        // once this popover is closed none may come before the next open.
+        if !open { forcePublicIP = false }
         visibilityChanged(opened: open)
     }
 
     /// Called by the Control Center, which shows the two rates and nothing else from this reader.
     func setHubOpen(_ open: Bool) {
-        hubOpen = open
+        audience.hub = open
         visibilityChanged(opened: open)
     }
 
-    /// Opening kicks an immediate full read so the tab isn't blank on first paint (and, while TOP
-    /// PROCESSES is primed but unmeasured or has no usable baseline, a second quick sweep so it fills
-    /// in within ~0.4 s rather than on the next tick); closing parks the timer (unless the other
-    /// popover or the menu-bar item keeps it live). Nothing is forced: what was sent recently is not
-    /// sent again just because a popover opened. The public-IP lookup is decided when that read lands.
+    /// Opening kicks an immediate read so nothing is blank on first paint — a full one for the popover
+    /// (and, while TOP PROCESSES is primed but unmeasured or has no usable baseline, a second quick
+    /// sweep so it fills in within ~0.4 s rather than on the next tick); closing parks the timer (unless
+    /// the popover, the Control Center or the menu-bar item keeps it live). Nothing is forced: what was
+    /// sent recently is not sent again just because something opened. The public-IP lookup is decided
+    /// when that read lands.
     private func visibilityChanged(opened: Bool) {
         applyCadence()
         guard opened else { return }
@@ -133,10 +134,10 @@ final class NetworkReader: NSObject, ObservableObject {
         applyCadence()
     }
 
-    /// Poll at 1 Hz whenever the rate is shown (a popover open, or the menu-bar item visible); stop
-    /// entirely when neither holds.
+    /// Poll at 1 Hz whenever the rate is shown (the popover or the Control Center open, or the menu-bar
+    /// item visible); stop entirely when none of them holds.
     private func applyCadence() {
-        if panelOpen || itemVisible { poll.schedule(every: 1) } else { poll.stop() }
+        if audience.isWatched || itemVisible { poll.schedule(every: 1) } else { poll.stop() }
     }
 
     /// The Refresh button, of the Network popover or of the Control Center. The ping and the public-IP
@@ -144,16 +145,16 @@ final class NetworkReader: NSObject, ObservableObject {
     func refresh() {
         // The lookup is decided when the read lands, by which time the popover may have opened: the
         // Control Center's Refresh must not be carried over to it.
-        if popoverOpen { forcePublicIP = true }
+        if audience.popover { forcePublicIP = true }
         reread()
         maybePing(force: true)
     }
 
-    /// Everything read on this machine.
+    /// Everything read on this machine that somebody can currently see.
     private func reread() {
         readEpoch += 1
-        fastRefresh(full: true)
-        if panelOpen {
+        fastRefresh(full: audience.wantsDetail)
+        if audience.wantsDetail {
             maybeReadTopProcesses()
             // A baseline already primed but never measured usually comes from a close-and-reopen
             // inside a second: the earlier open's quick sweep bailed on the closed popover, and this
@@ -185,11 +186,11 @@ final class NetworkReader: NSObject, ObservableObject {
 
     private func tick() {
         // The timer only runs while the rate is shown (see applyCadence), so no visibility check here.
-        // The local counter read drives the menu-bar rate — light (counters only) while the popover is
-        // closed, the full interface/Wi-Fi/DNS read when it's open. The ping and the outbound public-IP
+        // The local counter read drives the displayed rate — light (counters only) unless the popover is
+        // open, which gets the full interface/Wi-Fi/DNS read. The ping and the outbound public-IP
         // lookup are further limited to the Network popover by NetworkProbePolicy.
-        fastRefresh(full: panelOpen)
-        guard panelOpen else { return }
+        fastRefresh(full: audience.wantsDetail)
+        guard audience.wantsDetail else { return }
         maybeReadTopProcesses()
         maybePing(force: false)
     }
@@ -205,7 +206,7 @@ final class NetworkReader: NSObject, ObservableObject {
         var full: Bool
         var bsd: String?
         var counters: NetworkInterface.Counters?
-        // Populated only on a full read (popover open):
+        // Populated only on a full read (Network popover open):
         var serviceName: String?
         var addr = NetworkInterface.Addresses()
         var dns: [String] = []
@@ -246,7 +247,7 @@ final class NetworkReader: NSObject, ObservableObject {
         // Always needed: the primary interface and its byte counters drive the menu-bar rate.
         r.bsd = NetworkInterface.primaryInterface()
         if let bsd = r.bsd { r.counters = NetworkInterface.counters(for: bsd) }
-        // The rest is only shown in the popover, so skip it on the light (closed) path.
+        // The rest is only shown in the Network popover, so skip it on the light (popover closed) path.
         if full {
             if let bsd = r.bsd {
                 r.addr = NetworkInterface.addresses(for: bsd)
@@ -335,7 +336,7 @@ final class NetworkReader: NSObject, ObservableObject {
             // baseline, and then the table is empty until a second sweep — scheduled below.
             let wasPriming = self.processRates.needsBaseline(atNanoseconds: now)
             let ranked = self.processRates.update(with: reading.samples, atNanoseconds: now)
-            if wasPriming && self.panelOpen { self.scheduleQuickSweep() }
+            if wasPriming && self.audience.wantsDetail { self.scheduleQuickSweep() }
             // A read error wins; otherwise an empty table means "nothing is moving" once a measurement
             // has actually completed, and "still measuring" before that. The first sweep only ever
             // primes the baseline, so that second state is real; on open it lasts ~0.4 s (the quick
@@ -373,7 +374,7 @@ final class NetworkReader: NSObject, ObservableObject {
         DispatchQueue.main.asyncAfter(deadline: .now() + Self.quickSweepDelay) { [weak self] in
             guard let self else { return }
             self.quickSweepPending = false
-            guard self.panelOpen,
+            guard self.audience.wantsDetail,
                   self.processRates.isPrimedAwaitingMeasurement(atNanoseconds: DispatchTime.now().uptimeNanoseconds)
             else { return }
             self.maybeReadTopProcesses(force: true)
@@ -382,7 +383,7 @@ final class NetworkReader: NSObject, ObservableObject {
 
     private func maybePing(force: Bool) {
         guard !isPinging,
-              probePolicy.pingDue(popoverOpen: popoverOpen, sinceLast: seconds(since: lastPingAt), force: force)
+              probePolicy.pingDue(popoverOpen: audience.popover, sinceLast: seconds(since: lastPingAt), force: force)
         else { return }
         isPinging = true
         lastPingAt = .now
@@ -407,7 +408,7 @@ final class NetworkReader: NSObject, ObservableObject {
     }
 
     private func maybePublicIP(force: Bool) {
-        let action = probePolicy.publicIP(popoverOpen: popoverOpen,
+        let action = probePolicy.publicIP(popoverOpen: audience.popover,
                                           enabled: UserDefaults.standard.bool(forKey: "showPublicIP"),
                                           lookup: publicIPLookup,
                                           sinceLast: seconds(since: lastPublicIPAt), force: force)
@@ -462,6 +463,6 @@ extension NetworkReader: @preconcurrency CLLocationManagerDelegate {
     func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
         locationStatus = manager.authorizationStatus
         // Re-read Wi-Fi right away so the SSID shows the moment permission is granted.
-        if panelOpen { fastRefresh(full: true) }
+        if audience.wantsDetail { fastRefresh(full: true) }
     }
 }

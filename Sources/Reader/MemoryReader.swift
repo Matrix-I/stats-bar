@@ -3,9 +3,9 @@
 // MemoryStats) plus the macOS memory-pressure level (kern.memorystatus_vm_pressure_level). Both are
 // a couple of cheap syscalls, so the read runs on the main thread at ~1 Hz.
 //
-// Like the other readers, it polls a touch faster while the popover is open (so the rings move
-// smoothly) and drops back to a lazy cadence when closed — the menu-bar percentage stays live
-// either way.
+// Like the other readers, it polls a touch faster while the popover or the Control Center is open (so
+// the figures move smoothly) and drops back to a lazy cadence when closed — the menu-bar percentage
+// stays live either way. The top-process list is read for the popover alone.
 
 import Foundation
 import Combine
@@ -15,17 +15,18 @@ final class MemoryReader: ObservableObject {
     @Published var info = MemoryInfo()
 
     private lazy var poll = PollingTimer { [weak self] in self?.refresh() }
-    // "Is anyone looking?" — the detail popover is open, or the RAM menu-bar item is visible. With
-    // neither, nothing shows the data, so the reader stops polling (see applyCadence). itemVisible
-    // defaults true to match AppDelegate's lenient "absent key ⇒ shown" default.
-    private var panelOpen = false
+    // "Is anyone looking?" — the detail popover or the Control Center is open (see PanelAudience), or
+    // the RAM menu-bar item is visible. With none of them, nothing shows the data, so the reader stops
+    // polling (see applyCadence). itemVisible defaults true to match AppDelegate's lenient "absent
+    // key ⇒ shown" default.
+    private var audience = PanelAudience()
     private var itemVisible = true
 
     private static let idleInterval: TimeInterval = 2   // menu-bar % only
-    private static let activeInterval: TimeInterval = 1 // live readout while the panel is open
+    private static let activeInterval: TimeInterval = 1 // live readout while the popover or hub is open
 
     // Top-processes list: read via `ps` on a background queue (it blocks briefly), at most every two
-    // seconds, only while the panel is open. Cached so the 1 Hz path can republish it without
+    // seconds, only while the popover is open. Cached so the 1 Hz path can republish it without
     // re-running ps. cachedTop is touched on the main thread only. Mirrors CPUReader.
     private var cachedTop: [MemoryProcess] = []
     private lazy var topRead = ThrottledBackgroundValue<[MemoryProcess]>(label: "MemoryReader.top", every: 2)
@@ -36,39 +37,47 @@ final class MemoryReader: ObservableObject {
         applyCadence()   // start the idle poll (item visible by default)
     }
 
-    /// Poll fast while the panel is visible; drop to the lazy menu-bar-only cadence when it closes, or
+    /// Poll fast while the popover is visible; drop to the lazy menu-bar-only cadence when it closes, or
     /// stop entirely if the menu-bar item is also hidden (see applyCadence).
     func setPanelOpen(_ open: Bool) {
-        panelOpen = open
+        audience.popover = open
+        applyCadence()
+        if open { refresh() }
+    }
+
+    /// Called by the Control Center, which shows the usage figure and nothing else from this reader.
+    func setHubOpen(_ open: Bool) {
+        audience.hub = open
         applyCadence()
         if open { refresh() }
     }
 
     /// Driven by AppDelegate off the "showMemoryItem" toggle. When the item is hidden and the popover
-    /// is closed, nothing shows RAM — stop reading; when it's shown again, repaint now.
+    /// and the Control Center are closed, nothing shows RAM — stop reading; when it's shown again,
+    /// repaint now.
     func setItemVisible(_ visible: Bool) {
         guard visible != itemVisible else { return }
         itemVisible = visible
         applyCadence()
-        if visible && !panelOpen { refresh() }
+        if visible && !audience.isWatched { refresh() }
     }
 
-    /// Poll cadence from the two visibility signals: fast in the popover, lazy for the menu-bar glyph
+    /// Poll cadence from the visibility signals: fast in the popover or hub, lazy for the menu-bar glyph
     /// alone, stopped when neither shows the data.
     private func applyCadence() {
-        if panelOpen { poll.schedule(every: Self.activeInterval) }
+        if audience.isWatched { poll.schedule(every: Self.activeInterval) }
         else if itemVisible { poll.schedule(every: Self.idleInterval) }
         else { poll.stop() }
     }
 
     func refresh() {
-        // Nothing displays RAM when the popover is closed and the item is hidden — skip the read.
-        guard panelOpen || itemVisible else { return }
+        // Nothing displays RAM when popover and hub are closed and the item is hidden — skip the read.
+        guard audience.isWatched || itemVisible else { return }
         guard var out = MemoryStats.read() else { return }
         out.pressure = Self.pressureLevel()
 
         // Top memory consumers — popover-only (a ps spawn); publish the last list we have.
-        if panelOpen { maybeReadTopProcesses() }
+        if audience.wantsDetail { maybeReadTopProcesses() }
         out.topProcesses = cachedTop
 
         info = out
