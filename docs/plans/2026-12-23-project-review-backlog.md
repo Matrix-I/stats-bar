@@ -7,12 +7,12 @@ reopened the code for each finding to disprove it. Ten candidates were dropped.
 Nothing was run against the fan helper, the SMC, the network or the release
 scripts.
 
-**Next up:** SB-10 (measured, fix under way) and the decision D5 on SB-11, then the
-confirmed small defects SB-39, SB-40, SB-41 and SB-44.
+**Next up:** SB-10 (measured, fix under way), then the confirmed small defects SB-39,
+SB-40, SB-41 and SB-44.
 
 **State:** the review found 0 High, 8 Medium and 18 Low; work on them turned up 20
-more, all Low. Fixed: 32. Closed as not a defect: 1. Open: 13, of which 4 are not
-confirmed (SB-19, SB-29, SB-42, SB-43) and 3 are improvements (SB-10, SB-11, SB-15).
+more, all Low. Fixed: 32. Closed without a fix: 2 (SB-11, SB-30). Open: 12, of which 4
+are not confirmed (SB-19, SB-29, SB-42, SB-43) and 2 are improvements (SB-10, SB-15).
 
 Line numbers refer to af623ab, to 50afb95 for SB-27 to SB-31, to f530b8e for SB-32 to
 SB-38, and to 2b0fbad from SB-39 on.
@@ -36,7 +36,7 @@ in the source; **unconfirmed** = one link was not checked, and the item names it
 | # | Group | Worst | Effort | Items | Done |
 | --- | --- | --- | --- | --- | --- |
 | 1 | Fan helper: root and fan safety | Medium | S-M | 11 | 9 |
-| 2 | Work and requests nobody asked for | Medium | S-M | 4 | 2 |
+| 2 | Work and requests nobody asked for | Medium | S-M | 4 | 3 |
 | 3 | Updates and release | Medium | S-M | 6 | 5 |
 | 4 | Wrong or missing readings | Medium | S-M | 9 | 4 |
 | 5 | Interface | Low | S-M | 5 | 5 |
@@ -55,8 +55,8 @@ in the source; **unconfirmed** = one link was not checked, and the item names it
 - [ ] **D4** — SB-15: accept the missing hardened runtime, or sign with
   `--options runtime` and a library-validation exception for Sparkle? Proposed:
   try it on a branch; accept it if Sparkle or the grants break.
-- [ ] **D5** — SB-11: close it, now that the cost is measured? Proposed: yes, each read
-  is shorter than one frame.
+- [x] **D5** — SB-11: close it, now that the cost is measured? Yes: each read is shorter
+  than one frame.
 
 ## 1. Fan helper: root and fan safety
 
@@ -111,12 +111,11 @@ in the source; **unconfirmed** = one link was not checked, and the item names it
   of the rest; the temperature sensors cost little. Drawing the hub was not measured, nor
   a Mac with a battery. Fix, under way: those three read their details only while their
   own popover is open.
-- [ ] **SB-11** (Low, S, run, **needs decision** D5) — The full SMC key list is read on
-  the main thread twice, one IOKit call or more per key: at launch
-  (`CPUReader.swift:81, 293-297`) and on the first GPU or hub open
-  (`GPUReader.swift:31`). Measured on 2026-12-24 on an M6 Mac mini: 4 to 9 ms for 2,066
-  keys, less than one frame. Not measured right after a restart or on an Intel Mac. Fix,
-  if wanted: read it once and share it.
+- [x] **SB-11** (Low, S, run) — Closed without a fix, see D5. The full SMC key list is
+  read on the main thread twice, at launch (`CPUReader.swift:81, 293-297`) and on the
+  first GPU or hub open (`GPUReader.swift:31`). Measured on 2026-12-24 on an M6 Mac mini:
+  4 to 9 ms for 2,066 keys, less than one frame. Not measured right after a restart or on
+  an Intel Mac; reopen it if either turns out slow.
 
 ## 3. Updates and release
 
@@ -271,6 +270,7 @@ in the source; **unconfirmed** = one link was not checked, and the item names it
 | 2026-12-24 | SB-34 | #43 |
 | 2026-12-24 | SB-26 | #44 |
 | 2026-12-24 | SB-38 | #45 |
+| 2026-12-24 | SB-11 | closed, cost too small to matter |
 
 The first eight were checked together on the merged tree: 410 unit tests, 72 release
 script tests, a build without warnings, and probes of the real readers and fan logic with
