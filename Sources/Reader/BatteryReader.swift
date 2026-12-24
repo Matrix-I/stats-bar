@@ -11,10 +11,11 @@ import IOKit.ps
 final class BatteryReader: ObservableObject {
     @Published var info = BatteryInfo()
     private lazy var poll = PollingTimer { [weak self] in self?.refresh() }
-    // "Is anyone looking?" — the detail popover is open, or the battery menu-bar item is visible.
-    // With neither, nothing shows the data, so the reader stops polling entirely (see applyCadence).
+    // "Is anyone looking?" — the detail popover or the Control Center is open (see PanelAudience), or
+    // the battery menu-bar item is visible. With none of them, nothing shows the data, so the reader stops
+    // polling entirely (see applyCadence).
     // itemVisible defaults true to match AppDelegate's lenient "absent key ⇒ shown" default.
-    private var panelOpen = false
+    private var audience = PanelAudience()
     private var itemVisible = true
     private let smc = SMC.shared
 
@@ -37,7 +38,7 @@ final class BatteryReader: ObservableObject {
     // minute is wasteful. Power-source notifications (see startPowerSourceMonitor) cover the changes
     // that actually matter for the glyph, so the poll only needs to catch the rest occasionally.
     private static let idleInterval: TimeInterval = 10
-    private static let activeInterval: TimeInterval = 1  // live readout while the detail panel is open
+    private static let activeInterval: TimeInterval = 1  // live readout while the popover or hub is open
 
     init() {
         refresh()
@@ -66,35 +67,44 @@ final class BatteryReader: ObservableObject {
         }
     }
 
-    /// Poll fast while the detail panel is visible; drop back to the lazy cadence when it closes (or
-    /// stop entirely if the menu-bar item is also hidden — see applyCadence).
+    /// Poll fast while the detail panel is visible; drop back to the lazy cadence when it and the
+    /// Control Center are closed (or stop entirely if the menu-bar item is also hidden — see
+    /// applyCadence).
     func setPanelOpen(_ open: Bool) {
-        panelOpen = open
+        audience.popover = open
+        applyCadence()
+        if open { refresh() }
+    }
+
+    /// The Control Center, kept apart from the popover so its "closed" cannot switch the popover off.
+    func setHubOpen(_ open: Bool) {
+        audience.hub = open
         applyCadence()
         if open { refresh() }
     }
 
     /// Driven by AppDelegate off the "showBatteryItem" toggle. When the item is hidden and the popover
-    /// is closed, nothing shows the battery — stop reading; when it's shown again, repaint now.
+    /// and the Control Center are closed, nothing shows the battery — stop reading; when it's shown again,
+    /// repaint now.
     func setItemVisible(_ visible: Bool) {
         guard visible != itemVisible else { return }
         itemVisible = visible
         applyCadence()
-        if visible && !panelOpen { refresh() }
+        if visible && !audience.isWatched { refresh() }
     }
 
-    /// Poll cadence from the two visibility signals: fast in the popover, lazy for the menu-bar glyph
+    /// Poll cadence from the visibility signals: fast in the popover or hub, lazy for the menu-bar glyph
     /// alone, stopped when neither shows the data.
     private func applyCadence() {
-        if panelOpen { poll.schedule(every: Self.activeInterval) }
+        if audience.isWatched { poll.schedule(every: Self.activeInterval) }
         else if itemVisible { poll.schedule(every: Self.idleInterval) }
         else { poll.stop() }
     }
 
     func refresh() {
-        // Nothing displays the battery when the popover is closed and the item is hidden — skip the
+        // Nothing displays the battery when popover and hub are closed and the item is hidden — skip the
         // read (the poll is already stopped; this also covers the power-source notification callback).
-        guard panelOpen || itemVisible else { return }
+        guard audience.isWatched || itemVisible else { return }
 
         let service = IOServiceGetMatchingService(kIOMainPortDefault,
                                                   IOServiceMatching("AppleSmartBattery"))
@@ -164,10 +174,10 @@ final class BatteryReader: ObservableObject {
         }
 
         // Live SMC power rails + fan speeds (these move every second — see the header note on
-        // BatteryInfo). They are detail-panel-only content, so skip the SMC user-client round-trips
-        // while the panel is closed — the menu-bar glyph needs only the IOKit charge fields read
+        // BatteryInfo). The glyph does not show them, so skip the SMC user-client round-trips while
+        // no panel is open — it needs only the IOKit charge fields read
         // above. Matches the popover-gating every other reader does (cf. CPUReader's temperature read).
-        if panelOpen {
+        if audience.isWatched {
             // Last resort for the pack temperature, when neither registry entry publishes one. Behind
             // the same gate as the rails because it is the same kind of cost and shows in the same rows.
             if i.temperatureC == nil { i.temperatureC = smcBatteryTemperature() }
@@ -180,15 +190,15 @@ final class BatteryReader: ObservableObject {
             (i.fans, i.fanCount) = smc.readFans()
         }
 
-        // macOS's own "Maximum Capacity" is a detail-panel-only figure (the menu-bar glyph never
+        // macOS's own "Maximum Capacity" is a figure for an open panel (the menu-bar glyph never
         // shows battery health) and each refresh forks system_profiler, so only fetch it while the
-        // popover is open — same popover-gating as the SMC rails above. The cached value is still
+        // popover or the hub is open — same gating as the SMC rails above. The cached value is still
         // published unconditionally, so the panel shows the last-known figure immediately on open
         // while a fresh read lands a moment later.
-        if panelOpen { maybeReadMaximumCapacity() }
+        if audience.isWatched { maybeReadMaximumCapacity() }
         i.maximumCapacityPercent = cachedMaxCapacity
 
-        // refresh() only ever runs on the main thread (init / setPanelOpen / the main-run-loop poll),
+        // refresh() only ever runs on the main thread (init / the two open reports / the poll),
         // so publish directly rather than hopping to the next run-loop pass.
         info = i
     }

@@ -40,6 +40,24 @@ struct MenuBarLayout<ID: Hashable>: Equatable {
         }
         return mainFrame.id
     }
+
+    /// Resolves a click on the status button. `x` is the cursor in the button's bounds, `cursor` and
+    /// `buttonDisplay` are the cursor and the frame of the display holding the button's window, both in
+    /// screen coordinates.
+    ///
+    /// Every display draws a menu bar, but that window is on one of them. For a click on another
+    /// display's bar `x` says nothing about the segment, and the edge clamping above turned it into the
+    /// first or the last one — a popover picked by where the displays stand. No segment can be told
+    /// there, so it is `main`. A window on no known screen is read by `x` as it always was.
+    ///
+    /// NSMouseInRect rather than CGRect.contains: a cursor pushed against the top of a display reports
+    /// y == maxY, which `contains` leaves out and which is where menu-bar clicks often land.
+    func segmentID(atX x: CGFloat, cursor: CGPoint, buttonDisplay: CGRect?) -> ID {
+        if let buttonDisplay, !NSMouseInRect(cursor, buttonDisplay, false) {
+            return mainFrame.id
+        }
+        return segmentID(atX: x)
+    }
 }
 
 /// Computes contiguous horizontal frames for all visible metric segments followed by the rightmost
