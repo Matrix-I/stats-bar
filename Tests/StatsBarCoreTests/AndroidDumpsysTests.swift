@@ -27,9 +27,29 @@ struct AndroidDeviceListTests {
         #expect(Self.rows(output) == [["R58M123ABC", "device"], ["emulator-5554", "offline"], ["ZY22", "unauthorized"]])
     }
 
-    @Test("A state of several words keeps only the first")
-    func wordyState() {
-        #expect(Self.rows("XYZ no permissions (udev); see [x]") == [["XYZ", "no"]])
+    // The one state adb spells with a space. Cut after "no", the card read "Device is no — reconnect the
+    // cable." and the cause, that adb may not open the device, was lost.
+    @Test("A device adb may not open keeps the whole state",
+          arguments: ["XYZ                    no permissions (user in plugdev group; are your udev rules wrong?); see [http://developer.android.com/tools/device.html] usb:1-1 transport_id:1",
+                      "XYZ                    no permissions; see [http://developer.android.com/tools/device.html] usb:1-1 transport_id:1"])
+    func noPermissions(line: String) {
+        #expect(Self.rows(line) == [["XYZ", "no permissions"]])
+    }
+
+    @Test("A state that only looks like it keeps its first word",
+          arguments: [("XYZ no", "no"), ("XYZ no device (permissions)", "no"), ("XYZ nobody permissions", "nobody")])
+    func nearlyNoPermissions(line: String, state: String) {
+        #expect(Self.rows(line) == [["XYZ", state]])
+    }
+
+    @Test("A card says what to do about its state",
+          arguments: [("unauthorized", "Unlock the phone and tap Allow on the \"Allow USB debugging?\" prompt."),
+                      ("no permissions",
+                       "adb is not allowed to open the device — reconnect the cable, then run adb kill-server."),
+                      ("offline", "Device is offline — reconnect the cable."),
+                      ("recovery", "Device is recovery — reconnect the cable.")])
+    func message(state: String, text: String) {
+        #expect(AndroidDumpsys.stateMessage(state) == text)
     }
 
     @Test("Lines that do not hold two words are dropped")
@@ -139,7 +159,8 @@ struct AndroidBatteryDumpTests {
         #expect(Self.reading(["level": level, "scale": "100"]).levelPercent == nil)
     }
 
-    // One step past either end, and on a scale other than 100, where a check against 100 would pass.
+    // One step past either end. On a scale of 200 such a level still truncates to a percentage inside
+    // 0...100, so those rows catch a check made on the result instead of on the level.
     @Test("A level outside the scale is treated as missing",
           arguments: [("101", "100"), ("-1", "100"), ("201", "200"), ("-1", "200")])
     func outsideScale(level: String, scale: String) {
@@ -251,6 +272,35 @@ struct AndroidCycleCountTests {
     @Test("A dumpsys count that is not a number above zero is skipped", arguments: ["0", "-1", "", "n/a"])
     func dumpsysBad(value: String) {
         #expect(AndroidDumpsys.cycleCount(fields: ["cycle count": value]) == nil)
+    }
+
+    // The choice between two cycle keys followed the dictionary's order, which changes from run to run and
+    // from one dictionary to the next, so the card's figure jumped. One pair comes out right by luck half of
+    // the time; each test asks about 64 differently named pairs, so luck has one chance in 2^64.
+    static func wrongPicks(_ preferred: (Int) -> String, over other: (Int) -> String) -> Int {
+        (0..<64).filter { AndroidDumpsys.cycleCount(fields: [preferred($0): "100", other($0): "200"]) != 100 }.count
+    }
+
+    @Test("A key that also mentions a count wins, though it sorts later")
+    func countKeyFirst() {
+        #expect(Self.wrongPicks({ "Cycle COUNT \($0)" }, over: { "battery cycle \($0)" }) == 0)
+    }
+
+    @Test("Otherwise the first key in alphabetical order wins, whatever its case")
+    func alphabetical() {
+        #expect(Self.wrongPicks({ "a cycle \($0)" }, over: { "B cycle \($0)" }) == 0)
+        #expect(Self.wrongPicks({ "cycle count a\($0)" }, over: { "cycle count b\($0)" }) == 0)
+    }
+
+    @Test("Keys that differ only in case are ordered by the key itself")
+    func caseTie() {
+        #expect(Self.wrongPicks({ "Cycle \($0)" }, over: { "cycle \($0)" }) == 0)
+    }
+
+    // The preference is among counts that can be shown: a preferred key with none must not hide one.
+    @Test("A preferred key without a number above zero gives way to the next", arguments: ["0", "-1", "n/a"])
+    func preferredKeyEmpty(value: String) {
+        #expect(AndroidDumpsys.cycleCount(fields: ["cycle count": value, "battery cycle": "200"]) == 200)
     }
 
     @Test("No key about cycles gives no count")
