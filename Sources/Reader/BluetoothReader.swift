@@ -22,10 +22,10 @@
 // that was meant to be adding one.
 //
 // system_profiler is comparatively slow (~0.3–1 s) and forks a helper, so it runs on a utility
-// queue, cached, and only while the popover is open (plus one read at startup so the first open
-// shows instantly). Its parse (`baseInfo`) is kept separately from what's published so a later GATT
-// update can be re-merged onto it without a fresh system_profiler read. The GATT source runs its own
-// CoreBluetooth callbacks on the main thread and calls back here whenever a level changes.
+// queue, cached, and only while the popover or the Control Center is open (plus one read at startup
+// so the first open shows instantly). Its parse (`baseInfo`) is kept separately from what's published
+// so a later GATT update can be re-merged onto it without a fresh system_profiler read. The GATT source
+// runs its own CoreBluetooth callbacks on the main thread and calls back here whenever a level changes.
 
 import Foundation
 import Combine
@@ -35,7 +35,8 @@ final class BluetoothReader: ObservableObject {
     @Published var info = BluetoothInfo()
 
     private lazy var poll = PollingTimer { [weak self] in self?.maybeRead() }
-    private var panelOpen = false
+    // The popover and the Control Center report separately and in no fixed order (see PanelAudience).
+    private var audience = PanelAudience()
 
     /// The last system_profiler parse, before the GATT overlay — so a GATT update re-merges onto the
     /// real device list instead of a stale published copy. Main-thread only.
@@ -48,7 +49,7 @@ final class BluetoothReader: ObservableObject {
     // Off-main read plumbing, shared via ThrottledBackgroundValue: at most one read in flight,
     // throttled to `profilerThrottle`, result handed back on main where `info` is published.
     private lazy var profilerRead = ThrottledBackgroundValue<BluetoothInfo?>(label: "BluetoothReader.profiler", every: Self.profilerThrottle)
-    private static let interval: TimeInterval = 5   // poll cadence while the panel is open
+    private static let interval: TimeInterval = 5   // poll cadence while the popover or hub is open
     // ThrottledBackgroundValue measures the gap since the previous COMPLETION, so a throttle equal to
     // the poll cadence skips every other tick (only `interval − readTime` has elapsed at each tick) and
     // halves the effective refresh rate. Keep the throttle comfortably below the poll cadence so every
@@ -61,12 +62,27 @@ final class BluetoothReader: ObservableObject {
         maybeRead(force: true)
     }
 
-    /// Poll every few seconds while the popover is visible; stop the system_profiler timer when it
-    /// closes. (The CoreBluetooth source stays live regardless — it's cheap and event-driven.)
+    /// Poll every few seconds while the popover or the Control Center is visible; stop the
+    /// system_profiler timer when both are closed. (The CoreBluetooth source stays live regardless —
+    /// it's cheap and event-driven.)
     func setPanelOpen(_ open: Bool) {
-        guard open != panelOpen else { return }
-        panelOpen = open
-        if open {
+        var next = audience
+        next.popover = open
+        watch(next)
+    }
+
+    func setHubOpen(_ open: Bool) {
+        var next = audience
+        next.hub = open
+        watch(next)
+    }
+
+    /// Acts only when the first viewer arrives or the last one leaves.
+    private func watch(_ next: PanelAudience) {
+        let wasWatched = audience.isWatched
+        audience = next
+        guard audience.isWatched != wasWatched else { return }
+        if audience.isWatched {
             maybeRead(force: true)
             gatt.refresh()
             poll.schedule(every: Self.interval)

@@ -12,7 +12,7 @@
 //
 // Like the other readers, the expensive half is gated on someone looking: the registry snapshot runs
 // whenever the menu-bar glyph is visible (it is the glyph's only input), while the IOReport
-// subscription is sampled only while the popover is open.
+// subscription is sampled only while the popover or the Control Center is open.
 
 import Foundation
 import Combine
@@ -23,7 +23,8 @@ final class GPUReader: ObservableObject {
     @Published var info = GPUInfo()
 
     private lazy var poll = PollingTimer { [weak self] in self?.refresh() }
-    private var panelOpen = false
+    // The popover and the Control Center report separately and in no fixed order (see PanelAudience).
+    private var audience = PanelAudience()
     private var itemVisible = true
     private let power = GPUPowerMeter()
     private let smc = SMC.shared
@@ -35,7 +36,7 @@ final class GPUReader: ObservableObject {
     private var history = UsageHistory(capacity: GPUInfo.historyCapacity)
 
     private static let idleInterval: TimeInterval = 2    // menu-bar % only
-    private static let activeInterval: TimeInterval = 1  // live readout while the panel is open
+    private static let activeInterval: TimeInterval = 1  // live readout while the popover or hub is open
     /// Low Power Mode: back off the menu-bar-only poll, matching CPUReader — the user has asked macOS
     /// to trade responsiveness for battery and a background sampler should take the hint.
     private static let lowPowerIdleInterval: TimeInterval = 5
@@ -53,26 +54,36 @@ final class GPUReader: ObservableObject {
     }
 
     func setPanelOpen(_ open: Bool) {
-        panelOpen = open
+        audience.popover = open
+        audienceChanged(opened: open)
+    }
+
+    func setHubOpen(_ open: Bool) {
+        audience.hub = open
+        audienceChanged(opened: open)
+    }
+
+    private func audienceChanged(opened: Bool) {
         applyCadence()
-        if open {
-            // The energy counter only accumulates into a delta while it is being sampled, so the
-            // baseline is stale between popover sessions — re-prime it rather than reporting the
-            // average draw over however long the panel was shut.
-            power.resetBaseline()
-            refresh()
-        }
+        guard opened else { return }
+        // The energy counter only accumulates into a delta while it is being sampled, so the
+        // baseline is stale when nobody was watching. It is reset with a panel already open too: the
+        // refresh below would otherwise diff over the few milliseconds since the last tick, and the
+        // counter is too coarse for that — 5 to 20 ms read anywhere from 0.000 to 0.770 W on an idle
+        // GPU drawing about 0.12 W. A reset makes this sample nil, so the last good value stays up.
+        power.resetBaseline()
+        refresh()
     }
 
     func setItemVisible(_ visible: Bool) {
         guard visible != itemVisible else { return }
         itemVisible = visible
         applyCadence()
-        if visible && !panelOpen { refresh() }
+        if visible && !audience.isWatched { refresh() }
     }
 
     private func applyCadence() {
-        if panelOpen { poll.schedule(every: Self.activeInterval) }
+        if audience.isWatched { poll.schedule(every: Self.activeInterval) }
         else if itemVisible {
             poll.schedule(every: ProcessInfo.processInfo.isLowPowerModeEnabled
                           ? Self.lowPowerIdleInterval : Self.idleInterval)
@@ -81,8 +92,8 @@ final class GPUReader: ObservableObject {
     }
 
     func refresh() {
-        // Nothing displays the GPU when the popover is closed and the item is hidden — skip the read.
-        guard panelOpen || itemVisible else { return }
+        // Nothing displays the GPU when popover and hub are closed and the item is hidden — skip the read.
+        guard audience.isWatched || itemVisible else { return }
 
         var out = GPUInfo()
         out.devices = Self.readDevices()
@@ -93,16 +104,17 @@ final class GPUReader: ObservableObject {
         if let util = out.devices.first?.stats.deviceUtilization { history.append(util) }
         out.history = history
 
-        // Popover-only like the watts below: the glyph doesn't show it, so don't pay the SMC reads.
+        // Only while a panel is open, like the watts below: the glyph doesn't show it, so don't pay the
+        // SMC reads.
         // Only the first device gets it — the Tg.. family is the Apple Silicon GPU, and labelling a
         // second (Intel dual-GPU) accelerator with it would be a guess.
-        if panelOpen, !out.devices.isEmpty {
+        if audience.isWatched, !out.devices.isEmpty {
             out.devices[0].temperatureC = SMCKeyName.hottestPlausible(gpuTempKeys.compactMap { smc.readFloat($0) })
         }
 
-        // Watts are popover-only: the glyph doesn't show them, and the subscription is the one part
-        // of this reader that costs more than a single registry read.
-        if panelOpen, power.isAvailable { out.powerWatts = power.sample() ?? info.powerWatts }
+        // Watts are for an open panel only: the glyph doesn't show them, and the subscription is the one
+        // part of this reader that costs more than a single registry read.
+        if audience.isWatched, power.isAvailable { out.powerWatts = power.sample() ?? info.powerWatts }
 
         info = out
     }

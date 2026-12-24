@@ -351,9 +351,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         guard let button = statusItem.button, let window = button.window, let layout = lastLayout else { return }
         // Read the real cursor position in screen coordinates rather than the synthetic event
         // location NSSceneStatusItem fabricates at the centre of the status item.
-        let windowPoint = window.convertPoint(fromScreen: NSEvent.mouseLocation)
+        let cursor = NSEvent.mouseLocation
+        let windowPoint = window.convertPoint(fromScreen: cursor)
         let localPoint = button.convert(windowPoint, from: nil)
-        switch layout.segmentID(atX: localPoint.x) {
+        switch layout.segmentID(atX: localPoint.x, cursor: cursor, buttonDisplay: window.screen?.frame) {
         case .main:
             toggle(controlCenterPopover, anchor: controlCenterSegment)
         case .metric(let metric):
@@ -420,7 +421,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
 
     /// The reader behind a metric's menu-bar item, so refreshLabels can forward item visibility to it.
     /// Bluetooth's glyph is static (no live data on the menu bar), so it uses MetricReader's default
-    /// no-op — its polling is already driven purely by its popover.
+    /// no-op — its polling is already driven by its popover and the Control Center alone.
     private func metricReader(for metric: StatMetric) -> any MetricReader {
         switch metric {
         case .battery:   return batteryReader

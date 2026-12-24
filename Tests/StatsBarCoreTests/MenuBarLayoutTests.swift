@@ -83,4 +83,48 @@ struct MenuBarLayoutTests {
         #expect(layout.segmentID(atX: 122) == "main")
         #expect(layout.segmentID(atX: 200) == "main")
     }
+
+    // network 0 ..< 64, gpu 64 ..< 122, main 122 ..< 150
+    private let clickLayout = layoutMenuBar(
+        metrics: [(id: "network", contentWidth: 50), (id: "gpu", contentWidth: 44)],
+        main: (id: "main", contentWidth: 14),
+        horizontalPadding: 7
+    )
+    private let display = CGRect(x: 0, y: 0, width: 1440, height: 900)
+
+    // Every display draws the menu bar, but the button's window is on one of them. An x converted
+    // from a cursor on another display is meaningless, and clamping it opened the first or the last
+    // popover depending on which side that display stood.
+    @Test("A click from another display opens main, whatever x it converts to", arguments: [
+        (CGPoint(x: -800, y: 890), CGFloat(-2100)),  // display on the left
+        (CGPoint(x: 2400, y: 1070), CGFloat(1100)),  // display on the right
+        (CGPoint(x: 700, y: 1960), CGFloat(30)),     // display above, x landing on a segment
+        (CGPoint(x: 1440, y: 890), CGFloat(-5)),     // first column of the neighbour
+        (CGPoint(x: 700, y: 0), CGFloat(70)),        // top pixel row of the display below
+    ])
+    func clickFromAnotherDisplay(cursor: CGPoint, x: CGFloat) {
+        #expect(clickLayout.segmentID(atX: x, cursor: cursor, buttonDisplay: display) == "main")
+    }
+
+    @Test("A click on the button's own display is told by x, the clamped edges included", arguments: [
+        (CGFloat(-5), "network"), (CGFloat(70), "gpu"), (CGFloat(200), "main"),
+    ])
+    func clickOnOwnDisplay(x: CGFloat, expected: String) {
+        let cursor = CGPoint(x: 700, y: 890)
+        #expect(clickLayout.segmentID(atX: x, cursor: cursor, buttonDisplay: display) == expected)
+    }
+
+    // A cursor pushed against the top of the screen reports y == maxY, which CGRect.contains leaves
+    // out. That is where a menu-bar click often lands.
+    @Test("The topmost pixel row of the display still counts as on it")
+    func clickOnTopmostRow() {
+        let cursor = CGPoint(x: 700, y: 900)
+        #expect(clickLayout.segmentID(atX: 70, cursor: cursor, buttonDisplay: display) == "gpu")
+    }
+
+    @Test("A window on no known screen is told by x, as before")
+    func clickWithUnknownDisplay() {
+        let cursor = CGPoint(x: 5000, y: 5000)
+        #expect(clickLayout.segmentID(atX: 70, cursor: cursor, buttonDisplay: nil) == "gpu")
+    }
 }

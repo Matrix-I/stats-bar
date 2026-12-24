@@ -12,7 +12,9 @@ protocol MetricReader: AnyObject {
     func refresh()
     /// Tell the reader whether its detail popover is visible, so it can pick a polling cadence.
     func setPanelOpen(_ open: Bool)
-    /// Tell the reader whether the Control Center, which shows only a summary of it, is visible.
+    /// Tell the reader whether the Control Center, which shows only a summary of it, is visible. No
+    /// default: forwarding it to setPanelOpen lets the hub's "closed" switch an open popover off, so
+    /// every reader keeps the two apart (see PanelAudience).
     func setHubOpen(_ open: Bool)
     /// Tell the reader whether its live menu-bar glyph is currently shown. Together with setPanelOpen
     /// this is the reader's full "is anyone looking?" picture: with the popover closed AND the item
@@ -22,12 +24,8 @@ protocol MetricReader: AnyObject {
 }
 
 extension MetricReader {
-    /// Default: the Control Center counts as the reader's own popover. A reader whose popover does
-    /// more than the summary needs tells the two apart.
-    func setHubOpen(_ open: Bool) { setPanelOpen(open) }
-
     /// Default: the menu-bar item's visibility doesn't change this reader's cadence — used by a reader
-    /// whose glyph is static (Bluetooth), so its data is only ever needed while its popover is open.
+    /// whose glyph is static (Bluetooth), so its data is only ever needed while a panel is open.
     func setItemVisible(_ visible: Bool) {}
 }
 
