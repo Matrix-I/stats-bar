@@ -6,6 +6,7 @@
 ./build_app.sh              # compile + bundle + sign + relaunch StatsBar.app
 ./build_app.sh --no-launch  # same, without relaunching (what CI runs)
 ./run_tests.sh              # unit tests — use this, NOT a bare `swift test`
+python3 -m unittest discover -s Tests/cocobat   # cocobat.py's tests; run_tests.sh does not run them
 ```
 
 There is no Xcode project and no SwiftPM app target. `build_app.sh` runs `swiftc -O` over every `.swift`
@@ -70,7 +71,7 @@ directory, not a file list.
 
 ## Verifying a change
 
-`./run_tests.sh` covers roughly one line in four — about 3,250 of the 13,300 under `Sources/` — so a green
+`./run_tests.sh` covers roughly one line in four — about 3,900 of the 14,100 under `Sources/` — so a green
 suite says something about the arithmetic and nothing about the rest. Deliberately approximate:
 the exact pair written here before ("541 of 8,139") was falsified two commits later by a new file in
 `Sources/Core`, and shipped that way. Recount rather than trust it:
@@ -133,15 +134,16 @@ required reviewer and deployment refs limited to tags `v*` and branch `main`; wi
 workflow on this public repository can read the secrets, so check both before trusting it. Add a tag
 ruleset restricting who may create `v*` tags as well: GitHub runs the `release.yml` found at the tag, so a
 `v*` tag on an unmerged commit can carry a copy with the workflow's own guards deleted, and the reviewer is
-then the only thing in the way. The repository
-setting "Allow GitHub Actions to create and approve pull requests" is on because the Appcast workflow
-opens its PR with the workflow token; the same switch also lets any workflow approve PRs, which is the
-price of that. `gh workflow run release.yml --ref main` is the dry run: it builds, signs and checks the
-identity without creating a release, and so proves the two code-signing secrets
+then the only thing in the way. The Appcast workflow opens its PR with the workflow token, so it needs the
+repository setting "Allow GitHub Actions to create and approve pull requests" to be on. It was found off on
+2026-12-24, so check it before a release: `gh api repos/{owner}/{repo}/actions/permissions/workflow` must
+report `can_approve_pull_request_reviews` as `true`. The same switch also lets any workflow approve PRs,
+which is the price of that. `gh workflow run release.yml --ref main` is the dry run: it builds, signs and
+checks the identity without creating a release, and so proves the two code-signing secrets
 (`SIGN_CERT_P12_BASE64`, `SIGN_CERT_PASSWORD`). It does not read `SPARKLE_ED_KEY` — that secret is first
-used by `appcast.yml` after a release is published — so confirm its format (`sparkle_public_key.sh`
-accepts only the single base64 line, not PEM) before the first real cut. To rerun after a failure, first
-delete what the failed run left: the draft release, or the `release/appcast-v<version>` branch. The local
+used by `appcast.yml` after a release is published — so confirm its format (`sparkle_public_key.sh` accepts
+only the single base64 line, not PEM) before the first real cut. To rerun after a failure, first delete what
+the failed run left: the draft release, or the `release/appcast-v<version>` branch. The local
 `./build_dmg.sh` still works for building and testing a DMG, but releases go through the workflows, so the
 appcast is never spliced by hand.
 

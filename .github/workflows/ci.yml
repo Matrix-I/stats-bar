@@ -1,13 +1,15 @@
 # CI — two checks, run in parallel on every push and pull request.
 #
-# The split matters because the unit tests cover Sources/Core only — a small fraction of the tree; README
-# and CLAUDE.md carry the one figure, so it isn't restated here to drift out of step with them a third
-# time. Tests alone would let a broken reader or view sail through green, so the second job compiles,
-# links and packages the WHOLE tree exactly the way a release does. Between them: the pure logic is
-# asserted, and everything else is at least guaranteed to build.
+# The split matters because the unit tests cover little of the repository: the Swift ones compile
+# Sources/Core only — a small fraction of the tree; README and CLAUDE.md carry the one figure, so it isn't
+# restated here to drift out of step with them a third time — and the Python ones in Tests/cocobat cover
+# cocobat.py. Tests alone would let a broken reader or view sail through green, so the second job compiles,
+# links and packages the WHOLE Swift tree exactly the way a release does. Between them: the pure logic is
+# asserted, and the rest of the app is at least guaranteed to build.
 #
-# Both jobs run the repo's own scripts rather than re-implementing the commands here, so CI can't drift
-# away from what a developer runs locally.
+# The jobs run the repo's own scripts where it has one, rather than re-implementing the commands here, so
+# CI can't drift away from what a developer runs locally. The Python tests have no script; their step runs
+# the command CLAUDE.md gives.
 
 name: CI
 
@@ -52,6 +54,17 @@ jobs:
           # tests? / suites? — swift-testing pluralizes, so a one-test run reads "1 test in 1 suite passed".
           # The count still must be non-zero; it just must not reject a small run over its grammar.
           grep -qE 'Test run with [1-9][0-9]* tests? in [1-9][0-9]* suites? passed' "$RUNNER_TEMP/tests.log"
+
+      # run_tests.sh is SwiftPM only, so without this step cocobat.py's tests run nowhere automatically.
+      #
+      # Same reason as above for asserting a count: Python before 3.12 exits 0 when discovery finds no
+      # test, so a moved or renamed Tests/cocobat file would read as success. unittest reports on stderr,
+      # hence 2>&1, and `set -o pipefail` again keeps tee from masking a failing suite.
+      - name: Run Python tests
+        run: |
+          set -o pipefail
+          python3 -m unittest discover -s Tests/cocobat 2>&1 | tee "$RUNNER_TEMP/python-tests.log"
+          grep -qE '^Ran [1-9][0-9]* tests? in ' "$RUNNER_TEMP/python-tests.log"
 
   build:
     name: Build the app
