@@ -117,7 +117,7 @@ final class SMC {
         // next: the fan and temperature rows print it with Int(v.rounded()), and Int(NaN) TRAPS under
         // the -O the app ships. So a fan key that reads back garbage did not show a wrong RPM, it
         // took the app down on the next popover open, and it would have done so on a machine nobody
-        // here has rather than this one. Callers already handle nil — readFans skips the fan,
+        // here has rather than this one. Callers already handle nil — readFans stops at that fan,
         // readFloat's optional chain hides the row — so refusing costs a row and saves the process.
         guard let value = decode(readOut, as: keyInfo), value.isFinite else { return nil }
         return value
@@ -203,22 +203,27 @@ final class SMC {
 
     /// Every fan the SMC exposes, with the limits that give its speed meaning: actual RPM (F<n>Ac),
     /// the fan's own floor and ceiling (F<n>Mn / F<n>Mx) and the speed the controller is currently
-    /// aiming for (F<n>Tg). All four are `flt `. Returns [] on a fanless Mac or when SMC is
-    /// unavailable; any individual limit the machine doesn't publish stays nil.
+    /// aiming for (F<n>Tg). All four are `flt `. The list is empty on a fanless Mac or when SMC is
+    /// unavailable; any individual limit the machine doesn't publish stays nil. `count` is what FNum
+    /// declared on this call, nil when it was not read: a list shorter than it stopped at a fan that
+    /// could not be read.
     ///
     /// `FNum` is the authoritative fan count and is only readable now that `ui8 ` decodes — it
     /// replaces the old probe-until-a-key-is-missing loop, which had to guess an upper bound. The
     /// probe remains as the fallback for a chip that doesn't publish FNum.
-    func readFans() -> [FanInfo] {
-        guard isAvailable else { return [] }
+    func readFans() -> (fans: [FanInfo], count: Int?) {
+        guard isAvailable else { return ([], nil) }
         // roundedInt rather than Int.init: FNum is `ui8 ` on every Mac measured here, so it arrives as
         // 0...255 and the clamp below is what bounds the loop — but the clamp runs AFTER the
         // conversion, and Int.init is the trapping one. A chip that published FNum as `flt ` would
         // therefore crash on the line that exists to make the count safe.
         let declared = readFloat("FNum").map(roundedInt)
-        let ceiling = declared.map { max(0, min($0, 64)) } ?? 10
+        let count = declared.map { max(0, min($0, 64)) }
+        let ceiling = count ?? 10
         var fans: [FanInfo] = []
         for n in 0..<ceiling {
+            // Without FNum this is how the probe finds where the fans end. With it, a list cut short by a
+            // failed read is caught by comparing it with the returned `count`.
             guard let rpm = readFloat("F\(n)Ac") else { break }
             fans.append(FanInfo(index: n,
                                 actual: rpm,
@@ -226,6 +231,6 @@ final class SMC {
                                 maximum: readFloat("F\(n)Mx"),
                                 target: readFloat("F\(n)Tg")))
         }
-        return fans
+        return (fans, count)
     }
 }

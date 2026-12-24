@@ -172,7 +172,7 @@ struct BatteryDetailView: View {
             if !fans.isEmpty {
                 VStack(alignment: .leading, spacing: 12) {
                     SectionCaption("🌀 Fans (live)") { FanHelperMenu(controller: fanController) }
-                    FanModeControl(controller: fanController, fans: fans)
+                    FanModeControl(controller: fanController, fans: fans, fanCount: reader.info.fanCount)
                     VStack(spacing: 8) {
                         ForEach(fans) { fan in
                             FanRow(fan: fan, showIndex: fans.count > 1,
@@ -686,6 +686,7 @@ private struct FanRow: View {
 private struct FanModeControl: View {
     @ObservedObject var controller: FanController
     let fans: [FanInfo]
+    let fanCount: Int?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
@@ -693,7 +694,7 @@ private struct FanModeControl: View {
             case .ready:
                 Picker("Fan mode", selection: Binding(
                     get: { controller.mode },
-                    set: { controller.setMode($0, fans: fans) }
+                    set: { controller.setMode($0, fans: fans, fanCount: fanCount) }
                 )) {
                     Text("Auto").tag(FanController.Mode.auto)
                     Text("Max").tag(FanController.Mode.max)
