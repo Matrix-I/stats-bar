@@ -6,22 +6,6 @@
 import Foundation
 import Combine
 
-private func androidStatusText(_ code: Int?) -> (charging: Bool, full: Bool) {
-    (code == 2, code == 5)
-}
-
-private func androidHealthText(_ code: Int?) -> String? {
-    switch code {
-    case 2: return "Good"
-    case 3: return "Overheat"
-    case 4: return "Dead"
-    case 5: return "Over voltage"
-    case 6: return "Unspecified failure"
-    case 7: return "Cold"
-    default: return nil   // 1 (unknown) or missing — not worth showing
-    }
-}
-
 @MainActor
 final class AndroidDeviceReader: ObservableObject {
     @Published var devices: [AndroidDeviceInfo] = []
@@ -298,27 +282,18 @@ private final class AndroidDeviceWorker: @unchecked Sendable {
                 continue
             }
 
-            let level = Int(bat["level"] ?? "")
-            let scale = Int(bat["scale"] ?? "") ?? 100
-            if let level, scale > 0 { dev.levelPercent = level * 100 / scale }
-            if let counterUah = Int(bat["Charge counter"] ?? ""), counterUah > 0 {
-                dev.currentCapacity = counterUah / 1000   // µAh → mAh
-            }
-            if let v = Int(bat["voltage"] ?? "") { dev.voltageV = Double(v) / 1000.0 }
-            if let t = Int(bat["temperature"] ?? "") { dev.temperatureC = Double(t) / 10.0 }
-            dev.technology = bat["technology"] ?? ""
-            let statusCode = Int(bat["status"] ?? "")
-            let (charging, full) = androidStatusText(statusCode)
-            dev.isCharging = charging
-            dev.fullyCharged = full
-            dev.healthText = androidHealthText(Int(bat["health"] ?? ""))
-            if let mc = Int(bat["Max charging current"] ?? ""), let mv = Int(bat["Max charging voltage"] ?? ""),
-               mc > 0, mv > 0 {
-                dev.maxChargingWatts = (Double(mc) / 1_000_000.0) * (Double(mv) / 1_000_000.0)
-            }
-            dev.cycleCount = cycleCountFromDumpsys(bat)
-            dev.externalConnected = ["AC powered", "USB powered", "Wireless powered"]
-                .contains { bat[$0] == "true" }
+            let reading = AndroidBatteryReading(fields: bat)
+            dev.levelPercent = reading.levelPercent
+            dev.currentCapacity = reading.currentCapacity
+            dev.voltageV = reading.voltageV
+            dev.temperatureC = reading.temperatureC
+            dev.technology = reading.technology
+            dev.isCharging = reading.isCharging
+            dev.fullyCharged = reading.fullyCharged
+            dev.healthText = reading.healthText
+            dev.maxChargingWatts = reading.maxChargingWatts
+            dev.cycleCount = reading.cycleCount
+            dev.externalConnected = reading.externalConnected
             dev.capturedAt = Date()
 
             if let cached = capacityCache[entry.serial] {
@@ -351,14 +326,7 @@ private final class AndroidDeviceWorker: @unchecked Sendable {
     private func listDevices(_ path: String) -> [(serial: String, state: String)] {
         guard let data = DeviceTool.run(path, ["devices", "-l"]),
               let s = String(data: data, encoding: .utf8) else { return [] }
-        return s.split(whereSeparator: \.isNewline)
-            .map(String.init)
-            .filter { $0 != "List of devices attached" }
-            .compactMap { line in
-                let parts = line.split(separator: " ", maxSplits: 1, omittingEmptySubsequences: true)
-                guard parts.count == 2 else { return nil }
-                return (serial: String(parts[0]), state: String(parts[1]).split(separator: " ").first.map(String.init) ?? "")
-            }
+        return AndroidDumpsys.deviceList(s)
     }
 
     private func getprop(_ path: String, serial: String, key: String) -> String? {
@@ -371,55 +339,22 @@ private final class AndroidDeviceWorker: @unchecked Sendable {
     private func readBattery(_ path: String, serial: String) -> [String: String]? {
         guard let data = DeviceTool.run(path, ["-s", serial, "shell", "dumpsys", "battery"]),
               let s = String(data: data, encoding: .utf8) else { return nil }
-        var out: [String: String] = [:]
-        for line in s.split(whereSeparator: \.isNewline) {
-            guard let colon = line.firstIndex(of: ":") else { continue }
-            let key = line[line.startIndex..<colon].trimmingCharacters(in: .whitespaces)
-            let value = line[line.index(after: colon)...].trimmingCharacters(in: .whitespaces)
-            out[key] = value
-        }
-        return out.isEmpty ? nil : out
+        return AndroidDumpsys.batteryFields(s)
     }
 
     private func readCapacity(_ path: String, serial: String) -> (max: Int?, design: Int?) {
         let probe = "dumpsys batterystats 2>/dev/null | grep -E 'Estimated battery capacity:|Capacity:'"
         guard let data = DeviceTool.run(path, ["-s", serial, "shell", probe]),
               let s = String(data: data, encoding: .utf8) else { return (nil, nil) }
-        var maxCap: Int?
-        var designCap: Int?
-        for line in s.split(whereSeparator: \.isNewline) {
-            let t = line.trimmingCharacters(in: .whitespaces)
-            if maxCap == nil, t.hasPrefix("Estimated battery capacity:") {
-                let rest = t.dropFirst("Estimated battery capacity:".count)
-                    .replacingOccurrences(of: "mAh", with: "")
-                maxCap = Int(rest.trimmingCharacters(in: .whitespaces))
-            } else if designCap == nil, t.hasPrefix("Capacity:") {
-                let rest = t.dropFirst("Capacity:".count)
-                if let comma = rest.firstIndex(of: ",") {
-                    designCap = Int(rest[rest.startIndex..<comma].trimmingCharacters(in: .whitespaces))
-                }
-            }
-            if maxCap != nil && designCap != nil { break }
-        }
-        return (maxCap, designCap)
-    }
-
-    private func cycleCountFromDumpsys(_ bat: [String: String]) -> Int? {
-        for (key, value) in bat where key.lowercased().contains("cycle") {
-            if let n = Int(value.trimmingCharacters(in: .whitespaces)), n > 0 { return n }
-        }
-        return nil
+        return AndroidDumpsys.capacity(s)
     }
 
     private func readBroadcastCycleCount(_ path: String, serial: String) -> Int? {
         let probe = "dumpsys activity broadcasts 2>/dev/null | " +
                     "grep -o 'android.os.extra.CYCLE_COUNT=[0-9]*' | head -1"
         guard let data = DeviceTool.run(path, ["-s", serial, "shell", probe]),
-              let s = String(data: data, encoding: .utf8),
-              let eq = s.firstIndex(of: "="),
-              let n = Int(s[s.index(after: eq)...].trimmingCharacters(in: .whitespacesAndNewlines)),
-              n > 0 else { return nil }
-        return n
+              let s = String(data: data, encoding: .utf8) else { return nil }
+        return AndroidDumpsys.broadcastCycleCount(s)
     }
 
     private func readSysfsCycleCount(_ path: String, serial: String) -> Int? {
@@ -427,8 +362,7 @@ private final class AndroidDeviceWorker: @unchecked Sendable {
                     "/sys/class/power_supply/bms/cycle_count; do " +
                     "v=$(cat \"$f\" 2>/dev/null); [ -n \"$v\" ] && { echo \"$v\"; break; }; done"
         guard let data = DeviceTool.run(path, ["-s", serial, "shell", probe]),
-              let s = String(data: data, encoding: .utf8),
-              let n = Int(s.trimmingCharacters(in: .whitespacesAndNewlines)), n > 0 else { return nil }
-        return n
+              let s = String(data: data, encoding: .utf8) else { return nil }
+        return AndroidDumpsys.sysfsCycleCount(s)
     }
 }
