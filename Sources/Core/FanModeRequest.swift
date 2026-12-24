@@ -35,11 +35,13 @@ enum FanManual {
     /// fan the Mac has would get neither. The helper drives only the fans it is sent, so Manual without it
     /// would leave that fan on Auto, or at Max, under a control that says Manual. A fan that cannot be read
     /// now but has a chosen speed is still sent. Also nil when `fanCount` is: nothing then says that the
-    /// readings are all the fans, and a helper that cannot read the count either refuses every `set`.
+    /// readings are all the fans, and a helper that cannot read the count either refuses every `set`. And nil
+    /// when there is no target at all: a batch without commands is answered `ok`, so the control would show
+    /// Manual with every fan still where the mode before it left it.
     static func targets(chosen: [Int: Double], readings: [Int: Double], fanCount: Int?) -> [Int: Double]? {
         guard let fanCount else { return nil }
         let targets = chosen.merging(readings) { speed, _ in speed }
-        guard (0..<fanCount).allSatisfy({ targets[$0] != nil }) else { return nil }
+        guard !targets.isEmpty, (0..<fanCount).allSatisfy({ targets[$0] != nil }) else { return nil }
         return targets
     }
 }
