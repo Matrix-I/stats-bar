@@ -5,10 +5,11 @@
 import SwiftUI
 import AppKit
 
-/// Reports when the hosting window becomes visible / hidden. The NSPopover hosting the SwiftUI
-/// content builds it once and just orders the popover window in and out, so SwiftUI's `.onAppear`
-/// doesn't refire per open — observing the NSWindow directly is the reliable signal. `isVisible`
-/// tracks ordered-in state (not mere occlusion), so covering the popover doesn't count as "closed".
+/// Reports when the hosting window becomes visible / hidden. The app keeps one hosting controller
+/// per popover and only detaches it between opens, so the view is built once and SwiftUI's `.onAppear`
+/// is not a statement about the window — observing the NSWindow directly is the reliable signal.
+/// `isVisible` tracks ordered-in state (not mere occlusion), so covering the popover doesn't count as
+/// "closed".
 final class WindowVisibilityView: NSView {
     var onChange: ((Bool) -> Void)?
     var onScreenHeight: ((CGFloat) -> Void)?

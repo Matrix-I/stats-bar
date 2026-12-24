@@ -79,8 +79,8 @@ final class IOSDeviceReader: ObservableObject {
 
     init() {
         refresh()
-        // MenuBarExtra(.window) builds the view once and just shows/hides it afterward — .onAppear
-        // doesn't refire on every menu open, so a dedicated timer is needed to pick up plug/unplug events.
+        // Plug/unplug happens whether or not the popover is open, so no view event can drive the reads:
+        // a dedicated timer is needed to pick them up.
         applyCadence()
     }
 

@@ -144,6 +144,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     private var statusItem: NSStatusItem!
     private var controlCenterSegment: StatusBarSegmentView!
     private let controlCenterPopover = NSPopover()
+    /// Each popover's hosting controller. Held here because a popover lets go of it on close (see
+    /// popoverDidClose), and it has to be the same one next time: it carries the view's @State and
+    /// scroll position.
+    private var popoverContent: [NSPopover: NSViewController] = [:]
     private var lastLayout: MenuBarLayout<SegmentID>?
 
     private var allPopovers: [NSPopover] {
@@ -323,6 +327,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         popover.animates = false
         popover.delegate = self
         popover.contentViewController = host
+        popoverContent[popover] = host
     }
 
     /// Builds one toggleable metric's popover + segment view and records it in `metricItems`.
@@ -385,6 +390,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         for other in allPopovers where other !== popover { other.performClose(nil) }
         for seg in allSegments { seg.isHighlighted = (seg === anchor) }
         if #available(macOS 14.0, *) { NSApp.activate() } else { NSApp.activate(ignoringOtherApps: true) }
+        if popover.contentViewController == nil { popover.contentViewController = popoverContent[popover] }
         popover.show(relativeTo: anchor.bounds, of: anchor, preferredEdge: .minY)
         // AppKit's NSPopover and NSStatusBarButton highlight the entire NSStatusItem while a
         // popover is shown from it, which draws an outer capsule around every icon in the group.
@@ -401,6 +407,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     }
 
     func popoverDidClose(_ notification: Notification) {
+        // A hosting view left in a closed popover's window still evaluates its body on every reader
+        // publish. Detaching also takes the view out of that window, which is what makes
+        // WindowVisibilityReporter report closed. Not if the popover is already shown again.
+        if let popover = notification.object as? NSPopover, !popover.isShown {
+            popover.contentViewController = nil
+        }
         if !allPopovers.contains(where: \.isShown) {
             for seg in allSegments { seg.isHighlighted = false }
         }

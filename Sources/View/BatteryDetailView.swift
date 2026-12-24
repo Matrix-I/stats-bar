@@ -483,8 +483,7 @@ struct BatteryDetailView: View {
                     .font(.caption2).foregroundStyle(.secondary)
             }
         }
-        // No .onAppear refresh: MenuBarExtra(.window) builds this view once, so onAppear would not refire
-        // per open anyway. The read on open is driven off the window's visibility instead — see the
+        // No .onAppear refresh: the read on open is driven off the window's visibility instead — see the
         // WindowVisibilityReporter note above — and the warm cache renders the same row shape meanwhile.
     }
 
