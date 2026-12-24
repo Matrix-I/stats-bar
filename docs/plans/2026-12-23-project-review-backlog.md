@@ -7,15 +7,15 @@ reopened the code for each finding to disprove it. Ten candidates were dropped.
 Nothing was run against the fan helper, the SMC, the network or the release
 scripts.
 
-**Next up:** SB-10 (measured, fix under way), then the confirmed small defects SB-39,
-SB-40, SB-41 and SB-44.
+**Next up:** SB-47 (fix under way), then the confirmed small defects SB-39, SB-40, SB-41
+and SB-44.
 
-**State:** the review found 0 High, 8 Medium and 18 Low; work on them turned up 20
-more, all Low. Fixed: 32. Closed without a fix: 2 (SB-11, SB-30). Open: 12, of which 4
-are not confirmed (SB-19, SB-29, SB-42, SB-43) and 2 are improvements (SB-10, SB-15).
+**State:** the review found 0 High, 8 Medium and 18 Low; work on them turned up 21
+more, all Low. Fixed: 33. Closed without a fix: 2 (SB-11, SB-30). Open: 12, of which 4
+are not confirmed (SB-19, SB-29, SB-42, SB-43) and 1 is an improvement (SB-15).
 
 Line numbers refer to af623ab, to 50afb95 for SB-27 to SB-31, to f530b8e for SB-32 to
-SB-38, and to 2b0fbad from SB-39 on.
+SB-38, to 2b0fbad for SB-39 to SB-46, and to 47d9d87 from SB-47 on.
 
 ## How to use
 
@@ -36,7 +36,7 @@ in the source; **unconfirmed** = one link was not checked, and the item names it
 | # | Group | Worst | Effort | Items | Done |
 | --- | --- | --- | --- | --- | --- |
 | 1 | Fan helper: root and fan safety | Medium | S-M | 11 | 9 |
-| 2 | Work and requests nobody asked for | Medium | S-M | 4 | 3 |
+| 2 | Work and requests nobody asked for | Medium | S-M | 5 | 4 |
 | 3 | Updates and release | Medium | S-M | 6 | 5 |
 | 4 | Wrong or missing readings | Medium | S-M | 9 | 4 |
 | 5 | Interface | Low | S-M | 5 | 5 |
@@ -102,20 +102,24 @@ in the source; **unconfirmed** = one link was not checked, and the item names it
   and nothing on screen that shows one. Fixed in #14, see D3. The iPhone reader could
   also stop when its glyph and its alert are both off
   (`Sources/Reader/IOSDeviceReader.swift:36-51`); that is not done.
-- [ ] **SB-10** (Low, M, run) — The hub runs every reader at full detail to show one line
-  per metric: `ps` for CPU and memory, `nettop`, and the details of the interface
-  (`ControlCenterView.swift:236-251`, `CPUReader.swift:169-183`,
-  `MemoryReader.swift:71`, `NetworkReader.swift:119-120`). Measured on 2026-12-24 on an
-  M6 Mac mini, with the real readers outside the app: the open hub costs about 50 ms of
-  CPU time per second, of which it needs about 9. CPU, memory and network make up about 39
-  of the rest; the temperature sensors cost little. Drawing the hub was not measured, nor
-  a Mac with a battery. Fix, under way: those three read their details only while their
-  own popover is open.
+- [x] **SB-10** (Low, M, run) — The hub ran every reader at full detail to show one line
+  per metric. Fixed in #48: CPU, memory and network read their details, with `ps` and
+  `nettop`, only while their own popover is open. Measured on an M6 Mac mini with the real
+  readers outside the app, Bluetooth not included: from 41-48 to 4-5 ms of CPU time per
+  second with the hub open. A detail opened from the hub can show old values, or none,
+  until its first read lands. Not tried in the app, nor on a Mac with a battery.
 - [x] **SB-11** (Low, S, run) — Closed without a fix, see D5. The full SMC key list is
   read on the main thread twice, at launch (`CPUReader.swift:81, 293-297`) and on the
   first GPU or hub open (`GPUReader.swift:31`). Measured on 2026-12-24 on an M6 Mac mini:
   4 to 9 ms for 2,066 keys, less than one frame. Not measured right after a restart or on
   an Intel Mac; reopen it if either turns out slow.
+- [ ] **SB-47** (Low, M, run) — A popover that was opened once is drawn again on every
+  reading after it is closed, because its view stays alive in a hidden window
+  (`Sources/App/StatsBarApp.swift:320-325`). Measured on 2026-12-24 on an M6 Mac mini: the
+  app used about 34 ms of CPU time per second with nothing open, an estimated 25 of it for
+  this. In a test with four popovers, 7 to 9 ms per second after closing them fell to
+  about 1 once their views were removed. Fix, under way: remove the view on close and
+  build it again on open; the readers must still be told that the popover closed.
 
 ## 3. Updates and release
 
@@ -165,7 +169,8 @@ in the source; **unconfirmed** = one link was not checked, and the item names it
   `setPanelOpen` (`Sources/Reader/MetricReader.swift:27`), so a "closed" from the hub
   that arrives after the popover's "open" would switch it off. *Unconfirmed*: the
   order of the two reports. Fix: keep the two states apart, as `NetworkReader` does.
-  A probe on 2026-12-23 points to no defect, but could not make a popover the key
+  Since #48 the CPU and memory readers keep them apart too; GPU, battery and Bluetooth do
+  not. A probe on 2026-12-23 points to no defect, but could not make a popover the key
   window. To settle it: open the hub, click CPU, and see if the processes keep updating.
 - [ ] **SB-39** (Low, S, run) — A phone that `adb` may not open is shown as "Device is
   no": of the state `no permissions` only the first word is kept
@@ -271,6 +276,7 @@ in the source; **unconfirmed** = one link was not checked, and the item names it
 | 2026-12-24 | SB-26 | #44 |
 | 2026-12-24 | SB-38 | #45 |
 | 2026-12-24 | SB-11 | closed, cost too small to matter |
+| 2026-12-24 | SB-10 | #48 |
 
 The first eight were checked together on the merged tree: 410 unit tests, 72 release
 script tests, a build without warnings, and probes of the real readers and fan logic with
@@ -286,3 +292,7 @@ SB-26, SB-33, SB-34 and SB-38 were checked together at 2b0fbad: 512 unit tests, 
 release script tests, 11 Python tests, a type check of the whole tree and a build without
 warnings, all on a local Mac because CI had not run yet. Their flows were run with
 stand-ins on each branch before the merge. No installed helper, fan or phone was driven.
+
+SB-10 was checked at 47d9d87: 517 unit tests, 76 release script tests, 11 Python tests and
+a build without warnings, on a local Mac because CI had not run yet. Eight orders of opening
+and closing the hub and the popovers were run with the real readers before the merge.
