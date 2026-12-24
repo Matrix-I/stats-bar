@@ -21,24 +21,18 @@ final class CPUFrequency {
 
     private(set) var isAvailable = false
 
-    // IOReport function-pointer typedefs (reverse-engineered; stable across recent macOS releases).
-    private typealias CopyChannelsInGroup = @convention(c) (CFString?, CFString?, UInt64, UInt64, UInt64) -> Unmanaged<CFMutableDictionary>?
-    private typealias CreateSubscription = @convention(c) (UnsafeRawPointer?, CFMutableDictionary, UnsafeMutablePointer<Unmanaged<CFMutableDictionary>?>?, UInt64, CFTypeRef?) -> Unmanaged<AnyObject>?
-    private typealias CreateSamples = @convention(c) (AnyObject?, CFMutableDictionary, CFTypeRef?) -> Unmanaged<CFDictionary>?
-    private typealias CreateSamplesDelta = @convention(c) (CFDictionary, CFDictionary, CFTypeRef?) -> Unmanaged<CFDictionary>?
-    private typealias GetChannelName = @convention(c) (CFDictionary) -> Unmanaged<CFString>?
+    // The state-distribution calls, which only this reader needs; the rest are IOReportLibrary's.
     private typealias StateGetCount = @convention(c) (CFDictionary) -> Int32
     private typealias StateGetNameForIndex = @convention(c) (CFDictionary, Int32) -> Unmanaged<CFString>?
     private typealias StateGetResidency = @convention(c) (CFDictionary, Int32) -> Int64
-    private typealias IterateFn = @convention(c) (CFDictionary, @convention(block) (CFDictionary) -> Int32) -> Void
 
-    private var createSamples: CreateSamples?
-    private var createDelta: CreateSamplesDelta?
-    private var getName: GetChannelName?
+    private var createSamples: IOReportLibrary.CreateSamples?
+    private var createDelta: IOReportLibrary.CreateSamplesDelta?
+    private var getName: IOReportLibrary.GetChannelName?
     private var stateCount: StateGetCount?
     private var stateName: StateGetNameForIndex?
     private var stateResidency: StateGetResidency?
-    private var iterate: IterateFn?
+    private var iterate: IOReportLibrary.IterateFn?
 
     private var subscription: AnyObject?
     private var subbed: CFMutableDictionary?
@@ -58,45 +52,34 @@ final class CPUFrequency {
         pTable = Self.readVoltageStates("voltage-states5")
         guard !eTable.isEmpty || !pTable.isEmpty else { return }
 
-        guard let h = dlopen("/usr/lib/libIOReport.dylib", RTLD_NOW) else { return }
-        func fn<T>(_ name: String, _ type: T.Type) -> T? {
-            guard let p = dlsym(h, name) else { return nil }
-            return unsafeBitCast(p, to: T.self)
-        }
-        guard let copyChannels = fn("IOReportCopyChannelsInGroup", CopyChannelsInGroup.self),
-              let createSub = fn("IOReportCreateSubscription", CreateSubscription.self),
-              let createSamples = fn("IOReportCreateSamples", CreateSamples.self),
-              let createDelta = fn("IOReportCreateSamplesDelta", CreateSamplesDelta.self),
-              let getName = fn("IOReportChannelGetChannelName", GetChannelName.self),
-              let stateCount = fn("IOReportStateGetCount", StateGetCount.self),
-              let stateName = fn("IOReportStateGetNameForIndex", StateGetNameForIndex.self),
-              let stateResidency = fn("IOReportStateGetResidency", StateGetResidency.self),
-              let iterate = fn("IOReportIterate", IterateFn.self)
+        guard let io = IOReportLibrary(),
+              let stateCount = io.symbol("IOReportStateGetCount", as: StateGetCount.self),
+              let stateName = io.symbol("IOReportStateGetNameForIndex", as: StateGetNameForIndex.self),
+              let stateResidency = io.symbol("IOReportStateGetResidency", as: StateGetResidency.self)
         else { return }
 
         // Per-core group only when it distinguishes a middle tier ("MCPU"); otherwise the original
         // per-cluster group, whose behaviour on two-tier chips is unchanged.
         var group = "CPU Complex Performance States"
-        if let cores = copyChannels("CPU Stats" as CFString, "CPU Core Performance States" as CFString, 0, 0, 0)?.takeRetainedValue(),
-           let iter = fn("IOReportIterate", IterateFn.self) {
+        if let cores = io.copyChannels("CPU Stats" as CFString, "CPU Core Performance States" as CFString, 0, 0, 0)?.takeRetainedValue() {
             var hasMiddle = false
-            iter(cores, { c in
-                if (getName(c)?.takeUnretainedValue() as String? ?? "").contains("MCPU") { hasMiddle = true }
+            io.iterate(cores, { c in
+                if (io.channelName(c)?.takeUnretainedValue() as String? ?? "").contains("MCPU") { hasMiddle = true }
                 return 0
             })
             if hasMiddle { group = "CPU Core Performance States"; perCore = true }
         }
-        guard let ch = copyChannels("CPU Stats" as CFString, group as CFString, 0, 0, 0)?.takeRetainedValue() else { return }
+        guard let ch = io.copyChannels("CPU Stats" as CFString, group as CFString, 0, 0, 0)?.takeRetainedValue() else { return }
         var subbedRaw: Unmanaged<CFMutableDictionary>?
-        guard let sub = createSub(nil, ch, &subbedRaw, 0, nil)?.takeRetainedValue() else { return }
+        guard let sub = io.createSubscription(nil, ch, &subbedRaw, 0, nil)?.takeRetainedValue() else { return }
 
-        self.createSamples = createSamples
-        self.createDelta = createDelta
-        self.getName = getName
+        self.createSamples = io.createSamples
+        self.createDelta = io.createDelta
+        self.getName = io.channelName
         self.stateCount = stateCount
         self.stateName = stateName
         self.stateResidency = stateResidency
-        self.iterate = iterate
+        self.iterate = io.iterate
         self.subscription = sub
         self.subbed = subbedRaw?.takeRetainedValue() ?? ch
         isAvailable = true

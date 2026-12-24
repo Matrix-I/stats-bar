@@ -25,22 +25,14 @@ import IOKit
 final class GPUPowerMeter {
     private(set) var isAvailable = false
 
-    // IOReport function-pointer typedefs. Same reverse-engineered signatures CPUFrequency uses; the
-    // two differ only in needing IOReportSimpleGetIntegerValue (a plain counter) here rather than the
-    // state-residency trio (a distribution) there.
-    private typealias CopyChannelsInGroup = @convention(c) (CFString?, CFString?, UInt64, UInt64, UInt64) -> Unmanaged<CFMutableDictionary>?
-    private typealias CreateSubscription = @convention(c) (UnsafeRawPointer?, CFMutableDictionary, UnsafeMutablePointer<Unmanaged<CFMutableDictionary>?>?, UInt64, CFTypeRef?) -> Unmanaged<AnyObject>?
-    private typealias CreateSamples = @convention(c) (AnyObject?, CFMutableDictionary, CFTypeRef?) -> Unmanaged<CFDictionary>?
-    private typealias CreateSamplesDelta = @convention(c) (CFDictionary, CFDictionary, CFTypeRef?) -> Unmanaged<CFDictionary>?
-    private typealias GetChannelName = @convention(c) (CFDictionary) -> Unmanaged<CFString>?
+    // The plain-counter call, which only this reader needs; the rest are IOReportLibrary's.
     private typealias SimpleGetIntegerValue = @convention(c) (CFDictionary, Int32) -> Int64
-    private typealias IterateFn = @convention(c) (CFDictionary, @convention(block) (CFDictionary) -> Int32) -> Void
 
-    private var createSamples: CreateSamples?
-    private var createDelta: CreateSamplesDelta?
-    private var getName: GetChannelName?
+    private var createSamples: IOReportLibrary.CreateSamples?
+    private var createDelta: IOReportLibrary.CreateSamplesDelta?
+    private var getName: IOReportLibrary.GetChannelName?
     private var simpleValue: SimpleGetIntegerValue?
-    private var iterate: IterateFn?
+    private var iterate: IOReportLibrary.IterateFn?
 
     private var subscription: AnyObject?
     private var subbed: CFMutableDictionary?
@@ -53,29 +45,19 @@ final class GPUPowerMeter {
     init() { setup() }
 
     private func setup() {
-        guard let h = dlopen("/usr/lib/libIOReport.dylib", RTLD_NOW) else { return }
-        func fn<T>(_ name: String, _ type: T.Type) -> T? {
-            guard let p = dlsym(h, name) else { return nil }
-            return unsafeBitCast(p, to: T.self)
-        }
-        guard let copyChannels = fn("IOReportCopyChannelsInGroup", CopyChannelsInGroup.self),
-              let createSub = fn("IOReportCreateSubscription", CreateSubscription.self),
-              let createSamples = fn("IOReportCreateSamples", CreateSamples.self),
-              let createDelta = fn("IOReportCreateSamplesDelta", CreateSamplesDelta.self),
-              let getName = fn("IOReportChannelGetChannelName", GetChannelName.self),
-              let simpleValue = fn("IOReportSimpleGetIntegerValue", SimpleGetIntegerValue.self),
-              let iterate = fn("IOReportIterate", IterateFn.self)
+        guard let io = IOReportLibrary(),
+              let simpleValue = io.symbol("IOReportSimpleGetIntegerValue", as: SimpleGetIntegerValue.self)
         else { return }
 
-        guard let ch = copyChannels("Energy Model" as CFString, nil, 0, 0, 0)?.takeRetainedValue() else { return }
+        guard let ch = io.copyChannels("Energy Model" as CFString, nil, 0, 0, 0)?.takeRetainedValue() else { return }
         var subbedRaw: Unmanaged<CFMutableDictionary>?
-        guard let sub = createSub(nil, ch, &subbedRaw, 0, nil)?.takeRetainedValue() else { return }
+        guard let sub = io.createSubscription(nil, ch, &subbedRaw, 0, nil)?.takeRetainedValue() else { return }
 
-        self.createSamples = createSamples
-        self.createDelta = createDelta
-        self.getName = getName
+        self.createSamples = io.createSamples
+        self.createDelta = io.createDelta
+        self.getName = io.channelName
         self.simpleValue = simpleValue
-        self.iterate = iterate
+        self.iterate = io.iterate
         self.subscription = sub
         self.subbed = subbedRaw?.takeRetainedValue() ?? ch
         isAvailable = true
