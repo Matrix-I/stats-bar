@@ -45,15 +45,20 @@ def run(cmd, timeout=5):
         return b""
 
 
-def parse_ioreg(raw):
-    """The IORegistry entry in a diagnostics reply, or None when the reply cannot be read."""
+def parse_plist(raw):
+    """What a plist holds, or None when it cannot be read."""
     try:
-        reply = plistlib.loads(raw)
+        return plistlib.loads(raw)
     # What plistlib lets through on a damaged plist: ValueError covers InvalidFileException and bad
     # text or numbers, LookupError an unknown encoding, AttributeError a malformed date, RecursionError
     # containers nested too deep.
     except (ExpatError, ValueError, TypeError, LookupError, AttributeError, RecursionError):
         return None
+
+
+def parse_ioreg(raw):
+    """The IORegistry entry in a diagnostics reply, or None when the reply cannot be read."""
+    reply = parse_plist(raw)
     reg = reply.get("IORegistry", {}) if isinstance(reply, dict) else None
     return reg if isinstance(reg, dict) else None
 
@@ -65,6 +70,23 @@ def number(reg, key):
     # int, out. The range is what a plist integer from a device can be, and it also rejects nan and
     # inf without math.isfinite, which raises on a huge int.
     return v if type(v) in (int, float) and -(2 ** 63) <= v < 2 ** 64 else None
+
+
+def whole_number(reg, key):
+    """number(), for a figure that is printed with an integer format, which raises on any float."""
+    v = number(reg, key)
+    return v if type(v) is int else None
+
+
+def text(reg, key):
+    """reg[key] when it is text, else "", so that it reads like a missing key."""
+    v = reg.get(key)
+    return v if isinstance(v, str) else ""
+
+
+def flag(reg, key):
+    """reg[key] when it is a boolean, else False. bool() would read the text "No" as yes."""
+    return reg.get(key) is True
 
 
 def fix_signed(v):
@@ -118,39 +140,44 @@ def read_mac():
     if not out:
         sys.exit("Failed to run ioreg — this script only works on macOS.")
 
-    entries = plistlib.loads(out) if out.strip() else []
+    entries = parse_plist(out) if out.strip() else []
+    # ioreg -a answers with a list of dictionaries. Anything else has no key to read as missing.
+    if not isinstance(entries, list) or (entries and not isinstance(entries[0], dict)):
+        sys.exit("Couldn't read the battery data that ioreg returned.")
     if not entries:
         sys.exit("AppleSmartBattery not found — does this machine have a battery?")
     p = entries[0]
 
-    design = p.get("DesignCapacity") or 0
-    maxcap = p.get("AppleRawMaxCapacity") or p.get("MaxCapacity") or 0
-    curcap = p.get("AppleRawCurrentCapacity") or p.get("CurrentCapacity") or 0
-    volt = (p.get("Voltage") or 0) / 1000.0
-    amp = (fix_signed(p.get("Amperage")) or 0) / 1000.0
-    adapter = p.get("AdapterDetails") or {}
+    design = number(p, "DesignCapacity") or 0
+    maxcap = number(p, "AppleRawMaxCapacity") or number(p, "MaxCapacity") or 0
+    curcap = number(p, "AppleRawCurrentCapacity") or number(p, "CurrentCapacity") or 0
+    volt = (number(p, "Voltage") or 0) / 1000.0
+    amp = (fix_signed(number(p, "Amperage")) or 0) / 1000.0
+    adapter = p.get("AdapterDetails")
+    if not isinstance(adapter, dict):
+        adapter = {}
     mfg = p.get("ManufactureDate")
 
     return {
-        "device": p.get("DeviceName") or "Mac Battery",
-        "serial": p.get("Serial") or p.get("BatterySerialNumber") or "",
+        "device": text(p, "DeviceName") or "Mac Battery",
+        "serial": text(p, "Serial") or text(p, "BatterySerialNumber"),
         "design_mAh": design,
         "full_charge_mAh": maxcap,
         "current_mAh": curcap,
         "charge_pct": round(curcap / maxcap * 100, 1) if maxcap else None,
         "health_pct": round(maxcap / design * 100, 1) if design else None,
-        "cycle_count": p.get("CycleCount"),
-        "temperature_c": round((p.get("Temperature") or 0) / 100.0, 1),
+        "cycle_count": number(p, "CycleCount"),
+        "temperature_c": round((number(p, "Temperature") or 0) / 100.0, 1),
         "voltage_v": round(volt, 2),
         "amperage_a": round(amp, 2),
         "power_w": round(volt * amp, 1),
-        "charging": bool(p.get("IsCharging")),
-        "plugged_in": bool(p.get("ExternalConnected")),
-        "fully_charged": bool(p.get("FullyCharged")),
-        "time_to_empty_min": fix_signed(p.get("AvgTimeToEmpty")),
-        "time_to_full_min": fix_signed(p.get("AvgTimeToFull")),
-        "adapter_w": adapter.get("Watts"),
-        "adapter_name": adapter.get("Name") or adapter.get("Description") or "",
+        "charging": flag(p, "IsCharging"),
+        "plugged_in": flag(p, "ExternalConnected"),
+        "fully_charged": flag(p, "FullyCharged"),
+        "time_to_empty_min": fix_signed(whole_number(p, "AvgTimeToEmpty")),
+        "time_to_full_min": fix_signed(whole_number(p, "AvgTimeToFull")),
+        "adapter_w": number(adapter, "Watts"),
+        "adapter_name": text(adapter, "Name") or text(adapter, "Description"),
         "mfg_date": decode_mfg_date(mfg) if isinstance(mfg, int) else None,
     }
 
@@ -245,10 +272,9 @@ def read_ios():
         cur = number(reg, "AppleRawCurrentCapacity") or 0
         temp = fix_signed(number(reg, "Temperature"))
         volt = number(reg, "Voltage")
-        serial = reg.get("Serial")
 
         dev.update({
-            "serial": serial if isinstance(serial, str) else "",
+            "serial": text(reg, "Serial"),
             "design_mAh": design or None,
             "full_charge_mAh": maxcap or None,
             "current_mAh": cur or None,
