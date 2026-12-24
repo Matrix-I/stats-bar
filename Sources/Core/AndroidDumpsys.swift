@@ -9,8 +9,9 @@
 import Foundation
 
 enum AndroidDumpsys {
-    /// The rows of `adb devices -l`. The serial is the first word and the state the next one, so a
-    /// state of several words ("no permissions") keeps only its first.
+    /// The rows of `adb devices -l`. The serial is the first word and the state the next one; the
+    /// details after it are dropped. "no permissions" is the one state adb spells with a space, so it
+    /// is matched by both of its words. Without a reason in brackets, a semicolon follows the second.
     static func deviceList(_ output: String) -> [(serial: String, state: String)] {
         output.split(whereSeparator: \.isNewline)
             .map(String.init)
@@ -18,8 +19,26 @@ enum AndroidDumpsys {
             .compactMap { line in
                 let parts = line.split(separator: " ", maxSplits: 1, omittingEmptySubsequences: true)
                 guard parts.count == 2 else { return nil }
-                return (serial: String(parts[0]), state: String(parts[1]).split(separator: " ").first.map(String.init) ?? "")
+                let words = parts[1].split(separator: " ")
+                let notPermitted = words.count > 1 && words[0] == "no"
+                    && words[1].trimmingCharacters(in: CharacterSet(charactersIn: ";")) == "permissions"
+                return (serial: String(parts[0]),
+                        state: notPermitted ? "no permissions" : words.first.map(String.init) ?? "")
             }
+    }
+
+    /// What a device's card says when `deviceList` gave it a state other than "device", so that there
+    /// is nothing to read from it.
+    static func stateMessage(_ state: String) -> String {
+        switch state {
+        case "unauthorized":
+            return "Unlock the phone and tap Allow on the \"Allow USB debugging?\" prompt."
+        case "no permissions":
+            // The adb server holds on to what it could not open, hence the restart.
+            return "adb is not allowed to open the device — reconnect the cable, then run adb kill-server."
+        default:
+            return "Device is \(state) — reconnect the cable."
+        }
     }
 
     /// The "key: value" lines of `dumpsys battery`, or nil when there is not one. Split at the first
@@ -58,12 +77,17 @@ enum AndroidDumpsys {
     }
 
     /// A cycle count some OEM builds print in `dumpsys battery` itself, under a name of their own.
-    /// With two such keys the answer depends on the dictionary's order, which is not stable.
+    /// A dictionary's order changes from run to run, so among several such keys that hold a number
+    /// above zero the choice is made by name: one that also mentions "count" first, then alphabetical
+    /// order whatever the case, then the key as written.
     static func cycleCount(fields: [String: String]) -> Int? {
-        for (key, value) in fields where key.lowercased().contains("cycle") {
-            if let n = Int(value.trimmingCharacters(in: .whitespaces)), n > 0 { return n }
+        let found = fields.compactMap { key, value -> (rank: Int, name: String, key: String, count: Int)? in
+            let name = key.lowercased()
+            guard name.contains("cycle"),
+                  let count = Int(value.trimmingCharacters(in: .whitespaces)), count > 0 else { return nil }
+            return (name.contains("count") ? 0 : 1, name, key, count)
         }
-        return nil
+        return found.min { ($0.rank, $0.name, $0.key) < ($1.rank, $1.name, $1.key) }?.count
     }
 
     /// The `android.os.extra.CYCLE_COUNT=<n>` line the reader greps out of `dumpsys activity broadcasts`.

@@ -255,9 +255,7 @@ private final class AndroidDeviceWorker: @unchecked Sendable {
             dev.serial = entry.serial
 
             guard entry.state == "device" else {
-                dev.errorMessage = entry.state == "unauthorized"
-                    ? "Unlock the phone and tap Allow on the \"Allow USB debugging?\" prompt."
-                    : "Device is \(entry.state) — reconnect the cable."
+                dev.errorMessage = AndroidDumpsys.stateMessage(entry.state)
                 results.append(dev)
                 continue
             }
