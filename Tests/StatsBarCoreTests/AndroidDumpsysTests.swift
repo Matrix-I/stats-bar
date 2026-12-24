@@ -131,6 +131,36 @@ struct AndroidBatteryDumpTests {
         #expect(Self.reading(["level": "85", "scale": scale]).levelPercent == nil)
     }
 
+    // `level * 100` was computed before anything looked at the level, so one absurd figure from a phone
+    // overflowed and trapped, taking the whole app down with it.
+    @Test("A level too large to be a share of the scale gives no level rather than trapping",
+          arguments: ["9223372036854775807", "-9223372036854775808"])
+    func hugeLevel(level: String) {
+        #expect(Self.reading(["level": level, "scale": "100"]).levelPercent == nil)
+    }
+
+    // One step past either end, and on a scale other than 100, where a check against 100 would pass.
+    @Test("A level outside the scale is treated as missing",
+          arguments: [("101", "100"), ("-1", "100"), ("201", "200"), ("-1", "200")])
+    func outsideScale(level: String, scale: String) {
+        #expect(Self.reading(["level": level, "scale": scale]).levelPercent == nil)
+    }
+
+    @Test("Both ends of the scale are inside it",
+          arguments: [("0", "100", 0), ("100", "100", 100), ("0", "200", 0), ("200", "200", 100)])
+    func scaleEnds(level: String, scale: String, percent: Int) {
+        #expect(Self.reading(["level": level, "scale": scale]).levelPercent == percent)
+    }
+
+    // Inside the scale is not enough to make `level * 100` fit an Int. The one-short-of-full case also
+    // pins the exact truncation, which a detour through Double would round up to 100.
+    @Test("A huge level inside a huge scale gives its exact share",
+          arguments: [("9223372036854775807", 100), ("9223372036854775806", 99),
+                      ("4611686018427387903", 49)])
+    func hugeScale(level: String, percent: Int) {
+        #expect(Self.reading(["level": level, "scale": "9223372036854775807"]).levelPercent == percent)
+    }
+
     @Test("A charge counter of zero or less is not a capacity", arguments: ["0", "-3000"])
     func chargeCounter(value: String) {
         #expect(Self.reading(["Charge counter": value]).currentCapacity == nil)
