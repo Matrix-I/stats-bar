@@ -23,10 +23,11 @@
 # asset before anything is written, so running it early fails loudly instead of publishing a 404.
 #
 # The version is no longer an argument — it is read out of the DMG's own bundle. appcast.xml is the one
-# artifact on the release path that reaches every installed copy with nothing in front of it: CI never
-# reads it, no tag covers the commit that adds an item, and Sparkle compares the number written here
-# against the number in the shipped bundle. A typo used to be publishable, and its failure shape is an
-# update that installs successfully and is then offered again forever.
+# artifact on the release path that reaches every installed copy with nothing in front of it: CI checks
+# only that it parses and that the items up to v2.15.0 still require Apple silicon, not whether a newly
+# added item is right, no tag covers the commit that adds an item, and Sparkle compares the number
+# written here against the number in the shipped bundle. A typo used to be publishable, and its failure
+# shape is an update that installs successfully and is then offered again forever.
 #
 # Every check below runs BEFORE the file is touched, so a rejected release leaves appcast.xml untouched
 # rather than half-written.
@@ -90,6 +91,9 @@ VERSION="$(plist CFBundleShortVersionString)"
 BUNDLE_VERSION="$(plist CFBundleVersion)"
 MIN_OS="$(plist LSMinimumSystemVersion)"
 PUB_SHIPPED="$(plist SUPublicEDKey)"
+# Empty when lipo cannot read the file, so that the refusal below reports it rather than set -e ending the
+# script here with no message.
+ARCHS="$(lipo -archs "$MOUNT/StatsBar.app/Contents/MacOS/$(plist CFBundleExecutable)" 2>/dev/null || true)"
 # The image stays mounted through the checks below: the identity check after them needs the bundle itself,
 # not just its Info.plist. The EXIT trap detaches it on every refusal in between.
 
@@ -121,6 +125,21 @@ esac
 # check, downloads, and gets a binary the loader then refuses.
 [ -n "$MIN_OS" ] || fail "the packaged bundle declares no LSMinimumSystemVersion"
 
+# Sparkle offers an item to any Mac unless the item says what hardware it needs, so an Intel Mac would be
+# handed an arm64-only build and left with an app that cannot start. The requirement follows the executable
+# in the DMG rather than being typed here, because a universal build must not lock Intel users out. It
+# counts on every item, old ones included: Sparkle falls back to the highest item that passes. An
+# unreadable architecture is refused, since either guess ships a wrong feed.
+[ -n "$ARCHS" ] || fail "cannot read the architecture of the packaged executable in $DMG"
+# Carries its own leading newline, so that an item with no requirement is left with no blank line.
+HARDWARE=""
+HARDWARE_NOTE="any"
+case "$ARCHS" in
+    *x86_64*) ;;
+    *)  HARDWARE=$'\n      <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>'
+        HARDWARE_NOTE="arm64 only" ;;
+esac
+
 # Publishing one version twice leaves two items Sparkle would choose between arbitrarily.
 if grep -q "<sparkle:version>$VERSION</sparkle:version>" "$APPCAST"; then
     fail "$APPCAST already has an item for $VERSION"
@@ -135,8 +154,9 @@ fi
 # the operator to push. Sparkle itself is not fooled — SUAppcastDriver picks the HIGHEST sparkle:version
 # rather than the first item, verified against the shipped Sparkle 2.9.4 by handing it a deliberately
 # ascending feed — so no user is ever offered a downgrade. The damage is that the release reaches
-# nobody while looking published, and nothing downstream will ever say otherwise: CI does not read this
-# file and no tag covers the commit that adds an item.
+# nobody while looking published, and nothing downstream will ever say otherwise: CI checks only that
+# the feed parses and that the items up to v2.15.0 still require Apple silicon, not whether a newly added
+# item is right, and no tag covers the commit that adds an item.
 #
 # Compared as zero-padded numeric fields rather than as strings, which also closes a hole the duplicate
 # check above leaves open: "2.12" and "2.12.0" are different strings, so grep sees no duplicate, while
@@ -285,7 +305,7 @@ ITEM=$(cat <<EOF
       <pubDate>$PUBDATE</pubDate>
       <sparkle:version>$BUNDLE_VERSION</sparkle:version>
       <sparkle:shortVersionString>$VERSION</sparkle:shortVersionString>
-      <sparkle:minimumSystemVersion>$MIN_OS</sparkle:minimumSystemVersion>
+      <sparkle:minimumSystemVersion>$MIN_OS</sparkle:minimumSystemVersion>$HARDWARE
       $DESC
       <enclosure url="$URL" $SIG_ATTRS type="application/octet-stream" />
     </item>
@@ -329,5 +349,5 @@ mv "$NEW" "$APPCAST"
 trap - EXIT
 
 echo "✅ $APPCAST updated for v$VERSION"
-echo "   sparkle:version $BUNDLE_VERSION · minimumSystemVersion $MIN_OS · $LOCAL_SIZE bytes · notes link included"
+echo "   sparkle:version $BUNDLE_VERSION · minimumSystemVersion $MIN_OS · hardware $HARDWARE_NOTE · $LOCAL_SIZE bytes · notes link included"
 echo "   Next: land $APPCAST on main through a PR; merging it is what makes the feed go live."

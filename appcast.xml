@@ -12,6 +12,7 @@
       <sparkle:version>2.15.0</sparkle:version>
       <sparkle:shortVersionString>2.15.0</sparkle:shortVersionString>
       <sparkle:minimumSystemVersion>13.0</sparkle:minimumSystemVersion>
+      <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
       <sparkle:fullReleaseNotesLink>https://github.com/Matrix-I/stats-bar/releases/tag/v2.15.0</sparkle:fullReleaseNotesLink>
       <description><![CDATA[# StatsBar v2.15.0 — GPU temperature, three-tier chips, a tidier menu bar
 
@@ -36,6 +37,7 @@ _Not notarized — right-click → Open on first launch (on macOS 15+ the confir
       <sparkle:version>2.14.1</sparkle:version>
       <sparkle:shortVersionString>2.14.1</sparkle:shortVersionString>
       <sparkle:minimumSystemVersion>13.0</sparkle:minimumSystemVersion>
+      <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
       <sparkle:fullReleaseNotesLink>https://github.com/Matrix-I/stats-bar/releases/tag/v2.14.1</sparkle:fullReleaseNotesLink>
       <description><![CDATA[# StatsBar v2.14.1 — no more empty Settings window at launch
 
@@ -54,6 +56,7 @@ _Not notarized — right-click → Open on first launch (on macOS 15+ the confir
       <sparkle:version>2.14.0</sparkle:version>
       <sparkle:shortVersionString>2.14.0</sparkle:shortVersionString>
       <sparkle:minimumSystemVersion>13.0</sparkle:minimumSystemVersion>
+      <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
       <sparkle:fullReleaseNotesLink>https://github.com/Matrix-I/stats-bar/releases/tag/v2.14.0</sparkle:fullReleaseNotesLink>
       <description><![CDATA[# StatsBar v2.14.0 — fan control, and a GPU item in the menu bar
 
@@ -80,6 +83,7 @@ _Not notarized — right-click → Open on first launch (on macOS 15+ the confir
       <sparkle:version>2.13.2</sparkle:version>
       <sparkle:shortVersionString>2.13.2</sparkle:shortVersionString>
       <sparkle:minimumSystemVersion>13.0</sparkle:minimumSystemVersion>
+      <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
       <sparkle:fullReleaseNotesLink>https://github.com/Matrix-I/stats-bar/releases/tag/v2.13.2</sparkle:fullReleaseNotesLink>
       <description><![CDATA[# StatsBar v2.13.2 — the battery temperature is back on both cards, and the Mac card stops printing 0 mAh
 
@@ -102,6 +106,7 @@ _Not notarized — right-click → Open on first launch (on macOS 15+ the confir
       <sparkle:version>2.13.1</sparkle:version>
       <sparkle:shortVersionString>2.13.1</sparkle:shortVersionString>
       <sparkle:minimumSystemVersion>13.0</sparkle:minimumSystemVersion>
+      <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
       <sparkle:fullReleaseNotesLink>https://github.com/Matrix-I/stats-bar/releases/tag/v2.13.1</sparkle:fullReleaseNotesLink>
       <description><![CDATA[# StatsBar v2.13.1 — the iPhone card gets its capacities back on iOS 27
 
@@ -126,6 +131,7 @@ _Not notarized — right-click → Open on first launch (on macOS 15+ the confir
       <sparkle:version>2.13.0</sparkle:version>
       <sparkle:shortVersionString>2.13.0</sparkle:shortVersionString>
       <sparkle:minimumSystemVersion>13.0</sparkle:minimumSystemVersion>
+      <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
       <sparkle:fullReleaseNotesLink>https://github.com/Matrix-I/stats-bar/releases/tag/v2.13.0</sparkle:fullReleaseNotesLink>
       <description><![CDATA[# StatsBar v2.13.0 — which processes are using the link, and a menu bar that stops shoving the popover sideways
 
@@ -152,6 +158,7 @@ _Not notarized — right-click → Open on first launch (on macOS 15+ the confir
       <sparkle:version>2.12.3</sparkle:version>
       <sparkle:shortVersionString>2.12.3</sparkle:shortVersionString>
       <sparkle:minimumSystemVersion>13.0</sparkle:minimumSystemVersion>
+      <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
       <sparkle:fullReleaseNotesLink>https://github.com/Matrix-I/stats-bar/releases/tag/v2.12.3</sparkle:fullReleaseNotesLink>
       <description><![CDATA[# StatsBar v2.12.3 — the RAM figures against the RAM that exists, and two crashes that were waiting for the wrong Mac
 
@@ -188,6 +195,7 @@ _Not notarized — right-click → Open on first launch (on macOS 15+ the confir
       <sparkle:version>2.12.2</sparkle:version>
       <sparkle:shortVersionString>2.12.2</sparkle:shortVersionString>
       <sparkle:minimumSystemVersion>13.0</sparkle:minimumSystemVersion>
+      <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
       <sparkle:fullReleaseNotesLink>https://github.com/Matrix-I/stats-bar/releases/tag/v2.12.2</sparkle:fullReleaseNotesLink>
       <description><![CDATA[# StatsBar v2.12.2 — phone and accessory readings that are there when you look
 
@@ -212,6 +220,7 @@ _Not notarized — right-click → Open on first launch (on macOS 15+ the confir
       <sparkle:version>2.12.1</sparkle:version>
       <sparkle:shortVersionString>2.12.1</sparkle:shortVersionString>
       <sparkle:minimumSystemVersion>13.0</sparkle:minimumSystemVersion>
+      <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
       <sparkle:fullReleaseNotesLink>https://github.com/Matrix-I/stats-bar/releases/tag/v2.12.1</sparkle:fullReleaseNotesLink>
       <description><![CDATA[# StatsBar v2.12.1 — pinned fan readings and honest units
 
@@ -236,6 +245,7 @@ _Not notarized — right-click → Open on first launch (on macOS 15+ the confir
       <sparkle:version>2.12.0</sparkle:version>
       <sparkle:shortVersionString>2.12.0</sparkle:shortVersionString>
       <sparkle:minimumSystemVersion>13.0</sparkle:minimumSystemVersion>
+      <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
       <description><![CDATA[# StatsBar v2.12.0 — per-core detail, fan context, and Free memory told the truth
 
 - **Every logical core now has its own usage bar, with its die temperature above it.** Two cluster averages could never tell one pegged core apart from every core running at a third. One caveat worth knowing: the die publishes more thermal zones than the chip has live cores — ten against eight on a binned M1 Pro — and nothing in the SMC says which zone belongs to which core, so a cell may be showing a neighbour's reading. The spread between cores is only about 3 °C, and the caption names the zone count and the hottest zone so the number that actually matters isn't hidden.
@@ -265,6 +275,7 @@ _Not notarized — right-click → Open on first launch (or `xattr -dr com.apple
       <sparkle:version>2.11.1</sparkle:version>
       <sparkle:shortVersionString>2.11.1</sparkle:shortVersionString>
       <sparkle:minimumSystemVersion>13.0</sparkle:minimumSystemVersion>
+      <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
       <description><![CDATA[# StatsBar v2.11.1 — crash fix
 
 A patch release for one serious bug: **toggling any menu-bar item in the Control Center crashed the app.**
@@ -283,6 +294,7 @@ _Not notarized — right-click → Open on first launch (or `xattr -dr com.apple
       <sparkle:version>2.11.0</sparkle:version>
       <sparkle:shortVersionString>2.11.0</sparkle:shortVersionString>
       <sparkle:minimumSystemVersion>13.0</sparkle:minimumSystemVersion>
+      <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
       <description><![CDATA[# StatsBar v2.11.0 — VoiceOver labels and concurrency hardening
 
 - **The menu-bar items are readable by VoiceOver now.** Each one announces what its glyph is showing — "CPU 34%", "Battery 82%, charging", "Network up 1.2 MB/s, down 340 KB/s" — instead of being an unlabelled button. The label is refreshed only when the value actually changes, so an idle menu bar costs nothing extra.
@@ -299,6 +311,7 @@ _Not notarized — right-click → Open on first launch (or `xattr -dr com.apple
       <sparkle:version>2.10.0</sparkle:version>
       <sparkle:shortVersionString>2.10.0</sparkle:shortVersionString>
       <sparkle:minimumSystemVersion>13.0</sparkle:minimumSystemVersion>
+      <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
       <description><![CDATA[# StatsBar v2.10.0 — Reliability fixes across CPU, Network, Bluetooth, and Android
 
 - **CPU usage no longer freezes on long uptimes:** fixed a Mach host-port leak in the CPU reader that, after a day or two of continuous running, could make the CPU readout stop updating until the app was restarted.
@@ -318,6 +331,7 @@ _Not notarized — right-click → Open on first launch (or `xattr -dr com.apple
       <sparkle:version>2.9.1</sparkle:version>
       <sparkle:shortVersionString>2.9.1</sparkle:shortVersionString>
       <sparkle:minimumSystemVersion>13.0</sparkle:minimumSystemVersion>
+      <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
       <description><![CDATA[# StatsBar v2.9.1
 
 - **More frequent update checks:** the background update check now runs every 6 hours instead of once a day, so new versions arrive sooner. You can still trigger a check any time from the "Check for updates…" button.
@@ -331,6 +345,7 @@ _Not notarized — right-click → Open on first launch (or `xattr -dr com.apple
       <sparkle:version>2.9.0</sparkle:version>
       <sparkle:shortVersionString>2.9.0</sparkle:shortVersionString>
       <sparkle:minimumSystemVersion>13.0</sparkle:minimumSystemVersion>
+      <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
       <description><![CDATA[# StatsBar v2.9.0
 
 Even less background work, plus a batch of robustness fixes.
@@ -349,6 +364,7 @@ _Not notarized — right-click → Open on first launch (or `xattr -dr com.apple
       <sparkle:version>2.8.0</sparkle:version>
       <sparkle:shortVersionString>2.8.0</sparkle:shortVersionString>
       <sparkle:minimumSystemVersion>13.0</sparkle:minimumSystemVersion>
+      <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
       <description><![CDATA[# StatsBar v2.8.0
 
 Less work when you're not looking.
@@ -367,6 +383,7 @@ _Not notarized — right-click → Open on first launch (or `xattr -dr com.apple
       <sparkle:version>2.7.0</sparkle:version>
       <sparkle:shortVersionString>2.7.0</sparkle:shortVersionString>
       <sparkle:minimumSystemVersion>13.0</sparkle:minimumSystemVersion>
+      <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
       <description><![CDATA[# StatsBar v2.7.0
 
 More performance and reach.
@@ -384,6 +401,7 @@ _Not notarized — right-click → Open on first launch (or `xattr -dr com.apple
       <sparkle:version>2.6.0</sparkle:version>
       <sparkle:shortVersionString>2.6.0</sparkle:shortVersionString>
       <sparkle:minimumSystemVersion>13.0</sparkle:minimumSystemVersion>
+      <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
       <description><![CDATA[# StatsBar v2.6.0
 
 Performance and polish.
@@ -402,6 +420,7 @@ _Not notarized — right-click → Open on first launch (or `xattr -dr com.apple
       <sparkle:version>2.5.0</sparkle:version>
       <sparkle:shortVersionString>2.5.0</sparkle:shortVersionString>
       <sparkle:minimumSystemVersion>13.0</sparkle:minimumSystemVersion>
+      <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
       <sparkle:releaseNotesLink>https://github.com/Matrix-I/stats-bar/releases/tag/v2.5.0</sparkle:releaseNotesLink>
       <enclosure url="https://github.com/Matrix-I/stats-bar/releases/download/v2.5.0/StatsBar-v2.5.0.dmg" sparkle:edSignature="3/7c5tQq96VgBIWLJDchiN2CW4Ae6Idx8fwykJ+tXIZzjMjL592qEQgxpwkC5tDFkYOR5auDx4AFyW46oP5eDg==" length="2375825" type="application/octet-stream" />
     </item>
@@ -411,6 +430,7 @@ _Not notarized — right-click → Open on first launch (or `xattr -dr com.apple
       <sparkle:version>2.4.0</sparkle:version>
       <sparkle:shortVersionString>2.4.0</sparkle:shortVersionString>
       <sparkle:minimumSystemVersion>13.0</sparkle:minimumSystemVersion>
+      <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
       <sparkle:releaseNotesLink>https://github.com/Matrix-I/stats-bar/releases/tag/v2.4.0</sparkle:releaseNotesLink>
       <enclosure url="https://github.com/Matrix-I/stats-bar/releases/download/v2.4.0/StatsBar-v2.4.0.dmg" sparkle:edSignature="lxdnWIt3M6qpeEQaVvi0QKvRDXRXdCbdyymB0OmGIKB+uVAoXnNDCf2gt9+R7XVISvoUUVaH9TCU7sqq5eBuDA==" length="2316701" type="application/octet-stream" />
     </item>
@@ -420,6 +440,7 @@ _Not notarized — right-click → Open on first launch (or `xattr -dr com.apple
       <sparkle:version>2.3.0</sparkle:version>
       <sparkle:shortVersionString>2.3.0</sparkle:shortVersionString>
       <sparkle:minimumSystemVersion>13.0</sparkle:minimumSystemVersion>
+      <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
       <sparkle:releaseNotesLink>https://github.com/Matrix-I/stats-bar/releases/tag/v2.3.0</sparkle:releaseNotesLink>
       <enclosure url="https://github.com/Matrix-I/stats-bar/releases/download/v2.3.0/StatsBar-v2.3.0.dmg" sparkle:edSignature="G2GevQYE4cmP4IoehTEfNRJA1LcMgaNo8+jmNqT76n+wttaBSRn2IooY93bYrz5vyTuWwuyk4iI8yhFiNZxkAQ==" length="2314881" type="application/octet-stream" />
     </item>
