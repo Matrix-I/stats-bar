@@ -170,7 +170,8 @@ struct BatteryDetailView: View {
         // non-zero value if fans ever disappeared mid-session (an SMC read that starts failing). Measured
         // out here, "no fans" reports 0 and the cap arithmetic gets the truth either way.
         Group {
-            if FanSection.isShown(listed: fans.count, fanCount: reader.info.fanCount, mode: fanController.mode) {
+            if FanSection.isShown(listed: fans.count, fanCount: reader.info.fanCount, mode: fanController.mode,
+                                  message: fanController.message) {
                 VStack(alignment: .leading, spacing: 12) {
                     SectionCaption("🌀 Fans (live)") { FanHelperMenu(controller: fanController) }
                     FanModeControl(controller: fanController, fans: fans, fanCount: reader.info.fanCount)

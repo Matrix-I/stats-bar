@@ -24,7 +24,10 @@ Out of scope: temperature → RPM curves, per-fan modes, remembering a manual se
     the control, while a fan the Mac has cannot be read and has no speed chosen for it earlier, and while
     the number of fans cannot be read.
 - The existing rows (actual RPM, range bar, percentage, `→ target` while ramping) are unchanged and keep
-  reading live values, so the user sees the fan converge on what they asked for.
+  reading live values, so the user sees the fan converge on what they asked for. When no fan can be read,
+  the section stays with its control while the Mac says that it has fans, the mode is not Auto or there is
+  a line under the control, and "The fan speeds cannot be read right now." replaces the rows, unless the
+  line under the control says that already.
 - Until the helper is installed the segmented control is replaced by an **"Enable fan control…"**
   button; when the installed helper's version differs from the bundled one it reads **"Update fan
   helper…"**. A failed command snaps the control back to Auto and shows a one-line error under it.

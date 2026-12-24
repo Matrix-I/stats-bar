@@ -11,23 +11,32 @@ struct FanSectionTests {
     @Test("a Mac that says it has fans keeps the section when none can be read",
           arguments: [FanMode.auto, .max, .manual])
     func declaredButUnreadable(mode: FanMode) {
-        #expect(FanSection.isShown(listed: 0, fanCount: 2, mode: mode))
+        #expect(FanSection.isShown(listed: 0, fanCount: 2, mode: mode, message: nil))
     }
 
     @Test("a mode other than Auto keeps it, whatever the count says",
           arguments: [FanMode.max, .manual], [0, nil] as [Int?])
     func overridden(mode: FanMode, fanCount: Int?) {
-        #expect(FanSection.isShown(listed: 0, fanCount: fanCount, mode: mode))
+        #expect(FanSection.isShown(listed: 0, fanCount: fanCount, mode: mode, message: nil))
     }
 
-    @Test("a Mac without fans, or one that does not say, shows nothing in Auto", arguments: [0, nil] as [Int?])
+    // Choosing Auto moves the control at once, before the fans are back, and a lost connection or the heat
+    // limit moves it without being asked. The message is then the only thing that says what became of them.
+    @Test("a message keeps it in Auto, whatever the count says", arguments: [
+        FanProtocol.stillReturning + "refused F0Md", HelperError.lostConnection, FanHeatLimit.reason,
+    ], [0, nil] as [Int?])
+    func messageInAuto(message: String, fanCount: Int?) {
+        #expect(FanSection.isShown(listed: 0, fanCount: fanCount, mode: .auto, message: message))
+    }
+
+    @Test("a Mac without fans, or one that does not say, shows nothing in Auto without a message", arguments: [0, nil] as [Int?])
     func fanless(fanCount: Int?) {
-        #expect(!FanSection.isShown(listed: 0, fanCount: fanCount, mode: .auto))
+        #expect(!FanSection.isShown(listed: 0, fanCount: fanCount, mode: .auto, message: nil))
     }
 
     @Test("fans that were read are shown, also when the Mac does not say how many it has")
     func listedWithoutCount() {
-        #expect(FanSection.isShown(listed: 2, fanCount: nil, mode: .auto))
+        #expect(FanSection.isShown(listed: 2, fanCount: nil, mode: .auto, message: nil))
     }
 
     @Test("the line stands in for the rows, so it is there only without them")
