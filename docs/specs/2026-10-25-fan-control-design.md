@@ -20,7 +20,9 @@ Out of scope: temperature → RPM curves, per-fan modes, remembering a manual se
     designed on — the two differ, which is why "max" is per fan and not a single number).
   - **Manual** adds a slider to each `FanRow`, ranging over that fan's own `F<n>Mn…F<n>Mx`. A command is
     sent when the slider is released, not on every drag tick. Manual ends when the Mac gets too hot, and
-    cannot be chosen until it has cooled down (see "Heat limit").
+    cannot be chosen until it has cooled down (see "Heat limit"). It is also refused, with a line under
+    the control, while a fan the Mac has cannot be read and has no speed chosen for it earlier, and while
+    the number of fans cannot be read.
 - The existing rows (actual RPM, range bar, percentage, `→ target` while ramping) are unchanged and keep
   reading live values, so the user sees the fan converge on what they asked for.
 - Until the helper is installed the segmented control is replaced by an **"Enable fan control…"**

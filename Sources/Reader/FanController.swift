@@ -123,7 +123,7 @@ final class FanController: ObservableObject {
         }
     }
 
-    func setMode(_ newMode: Mode, fans: [FanInfo]) {
+    func setMode(_ newMode: Mode, fans: [FanInfo], fanCount: Int?) {
         guard newMode != request.latest(shown: mode) else { return }
         switch newMode {
         case .auto:
@@ -135,7 +135,13 @@ final class FanController: ObservableObject {
             guard mayUseManual() else { return }
             // Each fan starts at its last chosen speed, or where it is spinning right now — so the
             // switch to Manual is silent rather than a lurch to some default.
-            for fan in fans where manualTargets[fan.index] == nil { manualTargets[fan.index] = fan.actual }
+            let readings = Dictionary(uniqueKeysWithValues: fans.map { ($0.index, $0.actual) })
+            guard let targets = FanManual.targets(chosen: manualTargets, readings: readings,
+                                                  fanCount: fanCount) else {
+                message = FanProtocol.replacingReason(of: message, with: FanManual.unreadableReason)
+                return
+            }
+            manualTargets = targets
             carryOut(request.chooseManual(manualTargets))
         }
     }

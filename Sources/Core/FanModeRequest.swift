@@ -28,6 +28,22 @@ enum FanBatch {
     }
 }
 
+enum FanManual {
+    static let unreadableReason = "Manual is not available while the fans cannot all be read."
+
+    /// The speed to send each fan: the one chosen before, or else the one it is spinning at. nil when a
+    /// fan the Mac has would get neither. The helper drives only the fans it is sent, so Manual without it
+    /// would leave that fan on Auto, or at Max, under a control that says Manual. A fan that cannot be read
+    /// now but has a chosen speed is still sent. Also nil when `fanCount` is: nothing then says that the
+    /// readings are all the fans, and a helper that cannot read the count either refuses every `set`.
+    static func targets(chosen: [Int: Double], readings: [Int: Double], fanCount: Int?) -> [Int: Double]? {
+        guard let fanCount else { return nil }
+        let targets = chosen.merging(readings) { speed, _ in speed }
+        guard (0..<fanCount).allSatisfy({ targets[$0] != nil }) else { return nil }
+        return targets
+    }
+}
+
 struct FanModeRequest {
     enum Step: Equatable {
         /// Nothing to do until the next answer or choice.

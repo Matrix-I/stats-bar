@@ -66,6 +66,9 @@ struct BatteryInfo {
     // Live fan state (SMC F<n>* keys, ~1 Hz). Empty on fanless Macs (e.g. MacBook Air) or when SMC
     // is unavailable.
     var fans: [FanInfo] = []
+    /// How many fans the Mac said it has on this read, nil when it did not say. `fans` falls short of it
+    /// when one cannot be read.
+    var fanCount: Int?
 
     /// Whether the menu-bar glyph should show the charging bolt. `isCharging` alone drops
     /// to false the instant the battery reaches 100% (or while it's held at a charge limit

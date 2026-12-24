@@ -177,7 +177,7 @@ final class BatteryReader: ObservableObject {
             i.smcThunderboltLW = smc.readFloat("PU1R")
             i.smcThunderboltRW = smc.readFloat("PU2R")
             i.smcPPBRW         = smc.readFloat("PPBR")
-            i.fans = smc.readFans()
+            (i.fans, i.fanCount) = smc.readFans()
         }
 
         // macOS's own "Maximum Capacity" is a detail-panel-only figure (the menu-bar glyph never
