@@ -7,15 +7,15 @@ reopened the code for each finding to disprove it. Ten candidates were dropped.
 Nothing was run against the fan helper, the SMC, the network or the release
 scripts.
 
-**Next up:** SB-33 (updates on Intel Macs), then the improvements SB-10 and SB-11.
+**Next up:** SB-10 (measured, fix under way) and the decision D5 on SB-11, then the
+confirmed small defects SB-39, SB-40, SB-41 and SB-44.
 
-**State:** the review found 0 High, 8 Medium and 18 Low; work on them turned up 12
-more, all Low. Fixed: 28. Closed as not a defect: 1. Open: 9, of which 4 are not
-confirmed (SB-19, SB-29, SB-33, SB-34) and 4 are improvements (SB-10, SB-11, SB-15,
-SB-26).
+**State:** the review found 0 High, 8 Medium and 18 Low; work on them turned up 20
+more, all Low. Fixed: 32. Closed as not a defect: 1. Open: 13, of which 4 are not
+confirmed (SB-19, SB-29, SB-42, SB-43) and 3 are improvements (SB-10, SB-11, SB-15).
 
-Line numbers refer to af623ab, to 50afb95 for SB-27 to SB-31, and to f530b8e from
-SB-32 on.
+Line numbers refer to af623ab, to 50afb95 for SB-27 to SB-31, to f530b8e for SB-32 to
+SB-38, and to 2b0fbad from SB-39 on.
 
 ## How to use
 
@@ -35,12 +35,12 @@ in the source; **unconfirmed** = one link was not checked, and the item names it
 
 | # | Group | Worst | Effort | Items | Done |
 | --- | --- | --- | --- | --- | --- |
-| 1 | Fan helper: root and fan safety | Medium | S-M | 9 | 8 |
+| 1 | Fan helper: root and fan safety | Medium | S-M | 11 | 9 |
 | 2 | Work and requests nobody asked for | Medium | S-M | 4 | 2 |
-| 3 | Updates and release | Medium | S-M | 6 | 4 |
-| 4 | Wrong or missing readings | Medium | S-M | 6 | 4 |
+| 3 | Updates and release | Medium | S-M | 6 | 5 |
+| 4 | Wrong or missing readings | Medium | S-M | 9 | 4 |
 | 5 | Interface | Low | S-M | 5 | 5 |
-| 6 | Docs, scripts and structure | Low | S-M | 8 | 6 |
+| 6 | Docs, scripts and structure | Low | S-M | 11 | 8 |
 
 ## Decisions
 
@@ -55,6 +55,8 @@ in the source; **unconfirmed** = one link was not checked, and the item names it
 - [ ] **D4** — SB-15: accept the missing hardened runtime, or sign with
   `--options runtime` and a library-validation exception for Sparkle? Proposed:
   try it on a branch; accept it if Sparkle or the grants break.
+- [ ] **D5** — SB-11: close it, now that the cost is measured? Proposed: yes, each read
+  is shorter than one frame.
 
 ## 1. Fan helper: root and fan safety
 
@@ -77,10 +79,18 @@ in the source; **unconfirmed** = one link was not checked, and the item names it
 - [x] **SB-32** (Low, S, run) — Manual could stay on screen with only one fan set, when
   a slider was moved right after the helper had gone back to Auto. Fixed in #36: every
   fan is sent each time.
-- [ ] **SB-34** (Low, S, unconfirmed) — Manual may set only some of the fans:
-  `readFans` stops at the first fan it cannot read (`Sources/Reader/SMC.swift:222`), and
-  Manual is sent for the fans in that list. *Unconfirmed*: whether such a read fails on
-  a real Mac. Fix: do not offer Manual while a fan is missing.
+- [x] **SB-34** (Low, S, unconfirmed) — Manual could set only some of the fans, because
+  the list of fans stops at the first one that cannot be read. Fixed in #43: Manual is
+  refused, with a line under the control, when a fan has neither a reading nor a speed
+  chosen earlier, or when the number of fans cannot be read. Reproduced with stand-ins
+  for the SMC only; no failed read was seen on a real Mac.
+- [ ] **SB-42** (Low, S, unconfirmed) — Max skips a fan whose limits cannot be read
+  (`Sources/Core/Fans.swift:138-140`), and the control still shows Max. *Unconfirmed*:
+  whether such a read fails on a real Mac. Fix: refuse Max, or name the fan.
+- [ ] **SB-43** (Low, S, unconfirmed) — If the first fan cannot be read, the list is empty
+  and the whole Fans section goes, with the way back to Auto
+  (`Sources/Reader/SMC.swift:227`, `Sources/View/BatteryDetailView.swift:172`).
+  *Unconfirmed* as SB-42. Fix: keep the control while the Mac says it has fans.
 
 ## 2. Work and requests nobody asked for
 
@@ -92,18 +102,21 @@ in the source; **unconfirmed** = one link was not checked, and the item names it
   and nothing on screen that shows one. Fixed in #14, see D3. The iPhone reader could
   also stop when its glyph and its alert are both off
   (`Sources/Reader/IOSDeviceReader.swift:36-51`); that is not done.
-- [ ] **SB-10** (Low, M, code, cost not measured) — The hub runs every reader at full
-  detail to show one line per metric: `ps` for CPU and memory, `nettop` each second,
-  `system_profiler` for Bluetooth every 5 s, all CPU and GPU temperature sensors
+- [ ] **SB-10** (Low, M, run) — The hub runs every reader at full detail to show one line
+  per metric: `ps` for CPU and memory, `nettop`, and the details of the interface
   (`ControlCenterView.swift:236-251`, `CPUReader.swift:169-183`,
-  `MemoryReader.swift:71`, `GPUReader.swift:99-105`, `NetworkReader.swift:119-120`).
-  Measure it in Activity Monitor first. Fix: a third level, "summary", between closed
-  and open.
-- [ ] **SB-11** (Low, S, code, cost not measured) — The full SMC key list is read on
+  `MemoryReader.swift:71`, `NetworkReader.swift:119-120`). Measured on 2026-12-24 on an
+  M6 Mac mini, with the real readers outside the app: the open hub costs about 50 ms of
+  CPU time per second, of which it needs about 9. CPU, memory and network make up about 39
+  of the rest; the temperature sensors cost little. Drawing the hub was not measured, nor
+  a Mac with a battery. Fix, under way: those three read their details only while their
+  own popover is open.
+- [ ] **SB-11** (Low, S, run, **needs decision** D5) — The full SMC key list is read on
   the main thread twice, one IOKit call or more per key: at launch
   (`CPUReader.swift:81, 293-297`) and on the first GPU or hub open
-  (`GPUReader.swift:31`). Fix: read it once and share it, off the main thread if it
-  takes long.
+  (`GPUReader.swift:31`). Measured on 2026-12-24 on an M6 Mac mini: 4 to 9 ms for 2,066
+  keys, less than one frame. Not measured right after a restart or on an Intel Mac. Fix,
+  if wanted: read it once and share it.
 
 ## 3. Updates and release
 
@@ -121,10 +134,11 @@ in the source; **unconfirmed** = one link was not checked, and the item names it
 - [x] **SB-30** (Low, S, code) — Closed, not a defect: Sparkle 2.9.4 calls
   `showUpdaterError` only once an update was shown (`SPUScheduledUpdateDriver.m:104`),
   so an error in a background check does not reach it.
-- [ ] **SB-33** (Low, S, unconfirmed) — An Intel Mac with a self-built copy may be
-  offered releases that cannot start there: they are for Apple silicon only, and
-  `appcast.xml` does not say so. *Unconfirmed*: no Intel Mac was available. Fix: write
-  the hardware requirement into the feed, if the Sparkle version in use reads it.
+- [x] **SB-33** (Low, S, run) — An Intel Mac with a self-built copy was offered releases
+  that cannot start there. Confirmed with the bundled Sparkle on a simulated Intel Mac.
+  Fixed in #42: all 21 items of the feed require Apple silicon, `update_appcast.sh`
+  writes that for new ones, and the update window says why a newer version cannot be
+  installed. Not checked on a real Intel Mac.
 
 ## 4. Wrong or missing readings
 
@@ -154,6 +168,16 @@ in the source; **unconfirmed** = one link was not checked, and the item names it
   order of the two reports. Fix: keep the two states apart, as `NetworkReader` does.
   A probe on 2026-12-23 points to no defect, but could not make a popover the key
   window. To settle it: open the hub, click CPU, and see if the processes keep updating.
+- [ ] **SB-39** (Low, S, run) — A phone that `adb` may not open is shown as "Device is
+  no": of the state `no permissions` only the first word is kept
+  (`Sources/Core/AndroidDumpsys.swift:21`). Fix: keep the whole state and name the cause.
+- [ ] **SB-40** (Low, S, run) — A huge battery `level` from `dumpsys` stops the app:
+  `level * 100` overflows (`Sources/Core/AndroidDumpsys.swift:102`). Not seen from a real
+  phone. Fix: treat a level outside the scale as missing.
+- [ ] **SB-41** (Low, S, run) — When `dumpsys battery` prints two keys with "cycle" in
+  the name, the cycle count changes from run to run, because it depends on the order of a
+  dictionary (`Sources/Core/AndroidDumpsys.swift:63`). Not seen from a real phone. Fix:
+  choose the key by a fixed rule.
 
 ## 5. Interface
 
@@ -174,22 +198,29 @@ in the source; **unconfirmed** = one link was not checked, and the item names it
 - [x] **SB-24** (Low, S, code) — README was behind the code. Fixed in #29, with the
   fan helper and the outside services described.
 - [x] **SB-25** (Low, S, code) — Stale comments. Fixed in #27.
-- [ ] **SB-26** (Low, M, code) — Logic that no test reaches, against the rule in
-  `CLAUDE.md`: the parsers for `dumpsys` output
-  (`AndroidDeviceReader.swift:306-389`) and the frequency average
-  (`Sources/Reader/CPUFrequency.swift:131-188`). The code that loads IOReport exists
-  twice (`CPUFrequency.swift:70-84`, `GPUPowerMeter.swift:56-67`). Fix: move the
-  parsers and the average to `Sources/Core`. The fan helper's state handling moved
-  there with #13.
+- [x] **SB-26** (Low, M, code) — The parsers for `dumpsys` output and the frequency
+  average were out of reach of the tests, and IOReport was loaded in two places. Fixed in
+  #44: both are in `Sources/Core`, with one loader for IOReport. Old and new code gave the
+  same results on generated and recorded input. Not checked with a real Android phone.
 - [x] **SB-27** (Low, S, code) — The release script tests did not check `mktemp -d`.
   Fixed in #28.
 - [x] **SB-31** (Low, S, run) — Two log lines used variable text as the format
   string. Fixed in #21.
 - [x] **SB-35** (Low, S, run) — `cocobat.py --ios` ended in a traceback when
   `idevicediagnostics` succeeded with cut off or invalid output. Fixed in #38.
-- [ ] **SB-38** (Low, S, run) — `cocobat.py --ios` ends in a traceback when a readable
-  reply holds a value of the wrong type, for example a capacity sent as text. Not seen
-  from a real phone. Fix: treat such a value as missing.
+- [x] **SB-38** (Low, S, run) — `cocobat.py --ios` ended in a traceback when a readable
+  reply held a value of the wrong type. Fixed in #45: such a value counts as missing.
+- [ ] **SB-44** (Low, S, run) — `cocobat.py` for the Mac's own battery has the same
+  weakness: a value of the wrong type from `ioreg` ends in a traceback
+  (`cocobat.py:116-155`). Not seen on a real Mac. Fix: as in SB-38.
+- [ ] **SB-45** (Low, S, code) — `main` is not guarded by all the tests. The Python tests
+  in `Tests/cocobat` run neither in CI nor in `run_tests.sh`, and no status check is
+  required on `main`, so #42 to #45 were merged before CI had run. Fix: add the tests to
+  CI, and require its checks in the ruleset.
+- [ ] **SB-46** (Low, S, code) — Stale statements: `build_dmg.sh:118` says that
+  `update_appcast.sh` never looks at the signing identity, and `CLAUDE.md` gives old line
+  counts and says that GitHub Actions may create pull requests, a setting that was off on
+  2026-12-24. The Appcast workflow needs it for the next release.
 - [x] **SB-36** (Low, S, run) — `screeninfo.swift` printed a height cap the app no
   longer used. Fixed in #39: 0.9 of each screen.
 
@@ -200,6 +231,8 @@ in the source; **unconfirmed** = one link was not checked, and the item names it
 - Fan speeds on Intel Macs: the older `fpe2` format is not decoded
   (`Sources/Reader/SMC.swift:144-151`).
 - An Android battery temperature alert, since the value is already read.
+- Print `lipo`'s own error when `update_appcast.sh` cannot read the architecture of a
+  build.
 
 ## Done log
 
@@ -234,6 +267,10 @@ in the source; **unconfirmed** = one link was not checked, and the item names it
 | 2026-12-23 | SB-35 | #38 |
 | 2026-12-23 | SB-36 | #39 |
 | 2026-12-23 | SB-37 | #40 |
+| 2026-12-24 | SB-33 | #42 |
+| 2026-12-24 | SB-34 | #43 |
+| 2026-12-24 | SB-26 | #44 |
+| 2026-12-24 | SB-38 | #45 |
 
 The first eight were checked together on the merged tree: 410 unit tests, 72 release
 script tests, a build without warnings, and probes of the real readers and fan logic with
@@ -244,3 +281,8 @@ release script tests, a build without warnings, and 14 acceptance criteria with 
 same kind of stand-ins. SB-32 was checked on top of them: 465 unit tests and the fan
 probes. SB-35 to SB-37 were checked at 3a1563b: 469 unit tests and 5 acceptance
 criteria. No app, installed helper or fan was driven.
+
+SB-26, SB-33, SB-34 and SB-38 were checked together at 2b0fbad: 512 unit tests, 76
+release script tests, 11 Python tests, a type check of the whole tree and a build without
+warnings, all on a local Mac because CI had not run yet. Their flows were run with
+stand-ins on each branch before the merge. No installed helper, fan or phone was driven.
