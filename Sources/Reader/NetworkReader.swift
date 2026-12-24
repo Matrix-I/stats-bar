@@ -91,9 +91,9 @@ final class NetworkReader: NSObject, ObservableObject {
 
         primeBaseline()
 
-        // Same rationale as the other readers: MenuBarExtra(.window) builds the view once and just
-        // shows/hides it, so .onAppear won't refire — a timer is how we keep the tab live. It runs at
-        // 1 Hz while the rate is shown and is stopped otherwise (see applyCadence).
+        // Same rationale as the other readers: the popover's view is built once and nothing in it asks
+        // for reads — a timer is how we keep the tab live. It runs at 1 Hz while the rate is shown and
+        // is stopped otherwise (see applyCadence).
         applyCadence()
     }
 
