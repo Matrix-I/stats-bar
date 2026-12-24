@@ -163,19 +163,19 @@ expect_fail "pubkey: LibreSSL is refused" "is not OpenSSL 3" env OPENSSL=/usr/bi
 [ -x "$ROOT/.sparkle-tools/sign_update" ] && [ -f "$ROOT/.sparkle-tools/.vendored" ] \
     || bad "appcast: .sparkle-tools missing or without its stamp — run ./fetch_sparkle.sh first"
 NO_NET="http://127.0.0.1:9"
-signed_app() {   # <app-dir> <version> <SUPublicEDKey> <requirement>
+signed_app() {   # <app-dir> <version> <SUPublicEDKey> <requirement> [executable]
     local plist="$1/Contents/Info.plist"
     mkdir -p "$1/Contents/MacOS"
-    cp /usr/bin/true "$1/Contents/MacOS/StatsBar"
+    cp "${5:-/usr/bin/true}" "$1/Contents/MacOS/StatsBar"
     /usr/libexec/PlistBuddy -c "Add :CFBundleExecutable string StatsBar" \
         -c "Add :CFBundleIdentifier string local.statsbar" \
         -c "Add :CFBundleShortVersionString string $2" -c "Add :CFBundleVersion string $2" \
         -c "Add :LSMinimumSystemVersion string 13.0" -c "Add :SUPublicEDKey string $3" "$plist" >/dev/null
     codesign --force -s - -r="designated => $4" "$1" 2>/dev/null || bad "appcast: could not sign $1"
 }
-appcast_dmg() {   # <version> <SUPublicEDKey> <requirement> <out.dmg>
+appcast_dmg() {   # <version> <SUPublicEDKey> <requirement> <out.dmg> [executable]
     local stage="$WORK/stage-$$-$RANDOM"
-    signed_app "$stage/StatsBar.app" "$1" "$2" "$3"
+    signed_app "$stage/StatsBar.app" "$1" "$2" "$3" "${5:-}"
     # stderr is held back and shown only on failure: this hdiutil prints a deprecation warning on every
     # successful create, which would otherwise read as a problem in a passing run.
     hdiutil create -volname StatsBar -srcfolder "$stage" -ov -format UDZO "$4" >/dev/null 2>"$WORK/hdiutil.err" \
@@ -259,6 +259,74 @@ if ASSET_BASE="file://$WORK/assets" appcast_env "$SPLICE/update_appcast.sh" "$WO
 else
     bad "appcast: offline splice failed: $(cat "$WORK/err")"
 fi
+# The hardware requirement. Released builds are arm64 only, and an item that does not say so is offered to
+# an Intel Mac, which then installs an app that cannot start. The requirement has to follow the executable
+# in the DMG, so both directions are pinned, read back with an XML parser: release notes and comments may
+# contain look-alike text.
+cat > "$WORK/hardware.py" <<'PY'
+import sys, xml.etree.ElementTree as ET
+NS = "{http://www.andymatuschak.org/xml-namespaces/sparkle}"
+items = ET.parse(sys.argv[2]).getroot().findall("./channel/item")
+def version(item):
+    return item.findtext(NS + "shortVersionString", "")
+def requirements(item):
+    return [(e.text or "").strip() for e in item.findall(NS + "hardwareRequirements")]
+if sys.argv[1] == "item":   # item <feed> <version>: what that one item requires
+    found = [requirements(i) for i in items if version(i) == sys.argv[3]]
+    if len(found) != 1:
+        sys.exit(f"{len(found)} items for version {sys.argv[3]}")
+    print(",".join(found[0]) or "none")
+else:                       # released <feed> <last>: every item up to <last> requires arm64
+    def key(v):
+        return tuple(int(n) for n in v.split("."))
+    old = [i for i in items if key(version(i)) <= key(sys.argv[3])]
+    if not old:
+        sys.exit(f"no item up to {sys.argv[3]}, so nothing was checked")
+    bare = [version(i) for i in old if requirements(i) != ["arm64"]]
+    if bare:
+        sys.exit(f"{len(bare)} of {len(old)} items lack the arm64 requirement: {' '.join(bare)}")
+PY
+# /usr/bin/true, the executable behind the splice above, has an x86_64 slice. An item for it must carry no
+# requirement, or Intel users are locked out of a build that runs there.
+expect_ok   "appcast: an item for a universal executable requires no hardware" "none" \
+    python3 -I "$WORK/hardware.py" item "$SPLICE/appcast.xml" 99.0.0
+# Compiled rather than thinned from /usr/bin/true, whose ARM slices are arm64e and not what swiftc emits.
+printf 'int main(void) { return 0; }\n' | xcrun clang -arch arm64 -x c - -o "$WORK/arm64-only" \
+    || bad "appcast: could not compile the arm64-only fixture"
+mkdir -p "$WORK/arm64"
+appcast_dmg 99.0.0 "$WANT_PUB" "$ID_OK" "$WORK/arm64/StatsBar-v99.0.0.dmg" "$WORK/arm64-only"
+# A second throwaway root: the first one already lists 99.0.0, and a duplicate version is refused.
+SPLICE_ARM="$WORK/splice-arm64-root"
+mkdir -p "$SPLICE_ARM"
+cp "$ROOT/update_appcast.sh" "$ROOT/fetch_sparkle.sh" "$ROOT/appcast.xml" "$SPLICE_ARM/"
+for dir in scripts .sparkle-tools Frameworks; do ln -s "$ROOT/$dir" "$SPLICE_ARM/$dir"; done
+cp "$WORK/arm64/StatsBar-v99.0.0.dmg" "$ASSETS/"
+if ASSET_BASE="file://$WORK/assets" appcast_env "$SPLICE_ARM/update_appcast.sh" "$WORK/arm64/StatsBar-v99.0.0.dmg" \
+       >/dev/null 2>"$WORK/err"; then
+    expect_ok "appcast: an item for an arm64-only executable requires arm64" "arm64" \
+        python3 -I "$WORK/hardware.py" item "$SPLICE_ARM/appcast.xml" 99.0.0
+else
+    bad "appcast: offline splice of the arm64-only build failed: $(cat "$WORK/err")"
+fi
+# An executable whose architecture cannot be read must stop the release: guessing either way ships a wrong
+# feed. A shell script signs and passes the identity check like any bundle, so only the architecture read
+# can refuse it, and it must do so before anything is signed.
+printf '#!/bin/sh\n' > "$WORK/not-macho"
+chmod +x "$WORK/not-macho"
+mkdir -p "$WORK/noarch"
+appcast_dmg 99.0.0 "$WANT_PUB" "$ID_OK" "$WORK/noarch/StatsBar-v99.0.0.dmg" "$WORK/not-macho"
+if appcast_env "$ROOT/update_appcast.sh" "$WORK/noarch/StatsBar-v99.0.0.dmg" >"$WORK/appcast.out" 2>"$WORK/err"; then
+    bad "appcast: an executable with no readable architecture was accepted"
+elif grep -qF "🔏" "$WORK/appcast.out"; then
+    bad "appcast: unreadable architecture not refused before signing: $(cat "$WORK/err")"
+elif ! grep -qF "cannot read the architecture" "$WORK/err"; then
+    bad "appcast: unreadable architecture refused for the wrong reason: $(cat "$WORK/err")"
+else ok "appcast: unreadable architecture refused before signing"; fi
+# The items already published count as much as new ones: Sparkle offers the highest item that passes, so
+# one unmarked old release is what an Intel Mac gets once every newer item is ruled out. Every release up
+# to 2.15.0 is arm64 only; later ones are not forced to be, as a universal release may come.
+expect_ok   "appcast: every published release up to 2.15.0 requires arm64" "" \
+    python3 -I "$WORK/hardware.py" released "$ROOT/appcast.xml" 2.15.0
 # A checkout vendored before the stamp existed: executable tools that nothing ever checked. The key file
 # matches, so only the fetch can stop them from being handed the key. They record being run at all, since
 # a refusal after the signing step would be too late.

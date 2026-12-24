@@ -28,6 +28,7 @@ enum UpdatePhase {
     case checking
     case available(current: String, latest: String, canSkip: Bool)
     case upToDate(current: String)
+    case blocked(BlockedUpdate)           // a newer release exists, but not for this Mac
     case downloading(fraction: Double?)   // nil ⇒ indeterminate (length not yet known)
     case installing
     case error(String)
@@ -133,6 +134,17 @@ private struct UpdateWindowView: View {
                 }
             }
 
+        case let .blocked(update):
+            HStack(alignment: .top, spacing: 16) {
+                appIcon
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(update.headline).font(.system(size: 17, weight: .semibold))
+                        .fixedSize(horizontal: false, vertical: true)
+                    Text(update.message).font(.system(size: 13)).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+
         case let .downloading(fraction):
             VStack(alignment: .leading, spacing: 10) {
                 Text("Downloading update…").font(.system(size: 14, weight: .medium))
@@ -185,7 +197,7 @@ private struct UpdateWindowView: View {
                 Button("Cancel") { model.onDismiss() }
             }
 
-        case .upToDate, .error:
+        case .upToDate, .blocked, .error:
             HStack {
                 Spacer()
                 Button("OK") { model.onDismiss() }.keyboardShortcut(.defaultAction)
@@ -210,6 +222,27 @@ private struct UpdateWindowView: View {
     }
 }
 
+// MARK: - Not found
+
+/// The newer release behind Sparkle's "no update found", when this Mac is what rules it out. Any
+/// other reason, including one a later Sparkle adds, is nil and keeps the "up to date" card, as is a
+/// report without the item, which leaves no version to name.
+func blockedUpdate(from error: Error) -> BlockedUpdate? {
+    let info = (error as NSError).userInfo
+    guard let code = info[SPUNoUpdateFoundReasonKey] as? NSNumber,
+          let found = SPUNoUpdateFoundReason(rawValue: code.int32Value),
+          let item = info[SPULatestAppcastItemFoundKey] as? SUAppcastItem else { return nil }
+
+    let reason: BlockedUpdate.Reason
+    switch found {
+    case .hardwareDoesNotSupportARM64: reason = .needsAppleSilicon
+    case .systemIsTooOld: reason = .systemTooOld
+    case .systemIsTooNew: reason = .systemTooNew
+    default: return nil
+    }
+    return BlockedUpdate(version: "v" + item.displayVersionString, reason: reason)
+}
+
 // MARK: - Driver
 
 /// Our SPUUserDriver: translates Sparkle's callbacks into UpdateViewModel phases and funnels every
@@ -226,8 +259,8 @@ final class SimpleUpdateUserDriver: NSObject, SPUUserDriver {
     private var acknowledgement: (() -> Void)?
     private var cancellation: (() -> Void)?
 
-    // Only pop the "up to date" / error window for a check the user started — background scheduled
-    // checks must stay silent when there's nothing new.
+    // Only pop the "nothing to install" / error window for a check the user started — background
+    // scheduled checks must stay silent when there's nothing to install.
     private var userInitiated = false
 
     /// What the hub marks. Kept in memory only: a relaunch forgets it until the next scheduled check.
@@ -349,7 +382,8 @@ final class SimpleUpdateUserDriver: NSObject, SPUUserDriver {
         self.acknowledgement = acknowledgement
         window.model.onDismiss = { [weak self] in self?.dismissByUser() }
         window.model.onShowNotes = nil
-        window.model.phase = .upToDate(current: currentVersion)
+        window.model.phase = blockedUpdate(from: error).map(UpdatePhase.blocked)
+            ?? .upToDate(current: currentVersion)
         window.show()
     }
 

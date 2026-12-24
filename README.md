@@ -13,8 +13,8 @@ xattr -dr com.apple.quarantine /Applications/StatsBar.app
 Or approve it once through the UI: right-click ▸ Open ▸ Open. On macOS 15 and later that confirmation
 moved to **System Settings ▸ Privacy & Security ▸ "Open Anyway"** after the first blocked launch.
 
-Released downloads are built for Apple silicon only. On an Intel Mac, build from source with `build_app.sh`,
-and do not accept in-app updates: they bring the released download.
+Released downloads are built for Apple silicon only. On an Intel Mac, build from source with `build_app.sh`;
+in-app updates are not offered there, so update by pulling and rebuilding.
 
 ## Files
 

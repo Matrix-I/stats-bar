@@ -101,11 +101,12 @@ tested.
 
 ## Cutting a release
 
-`appcast.xml` is the one artifact that reaches every installed copy with nothing in front of it — CI never
-reads it, no tag covers the commit that adds an item, and `SUFeedURL` serves it raw from `main`. So the
-checks live in the scripts rather than in whoever is running them — now in `scripts/release/` and in the
-two workflows that call them — and the order below is the order they expect. Every change to `main` goes
-through a merged PR, the version bumps included:
+`appcast.xml` is the one artifact that reaches every installed copy with nothing in front of it — CI
+checks only that it parses and that the items up to v2.15.0 still require Apple silicon, not whether a
+newly added item is right, no tag covers the commit that adds an item, and `SUFeedURL` serves it raw from
+`main`. So the checks live in the scripts rather than in whoever is running them — now in
+`scripts/release/` and in the two workflows that call them — and the order below is the order they expect.
+Every change to `main` goes through a merged PR, the version bumps included:
 
 1. Open a PR that sets both version keys in `build_app.sh` to the release number, and nothing else, then
    merge it. Only the short version ever carries the `-SNAPSHOT` suffix, so that is the only one losing
