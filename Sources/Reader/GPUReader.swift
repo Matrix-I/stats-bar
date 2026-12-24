@@ -54,25 +54,24 @@ final class GPUReader: ObservableObject {
     }
 
     func setPanelOpen(_ open: Bool) {
-        let wasWatched = audience.isWatched
         audience.popover = open
-        audienceChanged(opened: open, wasWatched: wasWatched)
+        audienceChanged(opened: open)
     }
 
     func setHubOpen(_ open: Bool) {
-        let wasWatched = audience.isWatched
         audience.hub = open
-        audienceChanged(opened: open, wasWatched: wasWatched)
+        audienceChanged(opened: open)
     }
 
-    private func audienceChanged(opened: Bool, wasWatched: Bool) {
+    private func audienceChanged(opened: Bool) {
         applyCadence()
         guard opened else { return }
         // The energy counter only accumulates into a delta while it is being sampled, so the
-        // baseline is stale when nobody was watching — re-prime it rather than reporting the average
-        // draw over however long the panels were shut. With one of them already open it is current,
-        // and resetting it would lose a sample for nothing.
-        if !wasWatched { power.resetBaseline() }
+        // baseline is stale when nobody was watching. It is reset with a panel already open too: the
+        // refresh below would otherwise diff over the few milliseconds since the last tick, and the
+        // counter is too coarse for that — 5 to 20 ms read anywhere from 0.000 to 0.770 W on an idle
+        // GPU drawing about 0.12 W. A reset makes this sample nil, so the last good value stays up.
+        power.resetBaseline()
         refresh()
     }
 

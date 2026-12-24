@@ -16,8 +16,8 @@
 //
 // Subscribing to the whole group rather than a subgroup is deliberate: "Energy Model" has no
 // subgroups, so there is no narrower handle to ask for. The cost is one sample of ~130 counters per
-// tick, paid only while the popover is open (GPUReader gates it), which is a fraction of what the
-// per-core CPU tick sampler already does every second with the popover closed.
+// tick, paid only while the popover or the Control Center is open (GPUReader gates it), which is a
+// fraction of what the per-core CPU tick sampler already does every second with the popover closed.
 
 import Foundation
 import IOKit

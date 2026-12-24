@@ -421,7 +421,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
 
     /// The reader behind a metric's menu-bar item, so refreshLabels can forward item visibility to it.
     /// Bluetooth's glyph is static (no live data on the menu bar), so it uses MetricReader's default
-    /// no-op — its polling is already driven purely by its popover.
+    /// no-op — its polling is already driven by its popover and the Control Center alone.
     private func metricReader(for metric: StatMetric) -> any MetricReader {
         switch metric {
         case .battery:   return batteryReader
