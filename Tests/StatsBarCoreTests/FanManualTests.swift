@@ -35,4 +35,10 @@ struct FanManualTests {
         #expect(FanManual.targets(chosen: [:], readings: [0: 2000], fanCount: nil) == nil)
         #expect(FanManual.targets(chosen: [0: 1500, 1: 1600], readings: [0: 2000, 1: 2300], fanCount: nil) == nil)
     }
+
+    // Reachable with the control at Max: it stays on screen when the count reads 0 (FanSection).
+    @Test("a count of zero refuses Manual, because there is nothing to send")
+    func noFans() {
+        #expect(FanManual.targets(chosen: [:], readings: [:], fanCount: 0) == nil)
+    }
 }

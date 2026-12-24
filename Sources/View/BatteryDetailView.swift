@@ -159,8 +159,9 @@ struct BatteryDetailView: View {
     // when the battery/iPhone/Android sections below are scrolled — and being the one band that moves
     // every second, they are the band worth keeping in view while reading the rest.
     //
-    // Skipped entirely on fanless Macs (e.g. MacBook Air), where this contributes no rows, no divider
-    // and no padding, so the battery header is flush with the top edge exactly as it was before.
+    // Skipped entirely on fanless Macs (e.g. MacBook Air; FanSection decides), where this contributes no
+    // rows, no divider and no padding, so the battery header is flush with the top edge exactly as it was
+    // before.
     @ViewBuilder
     private var pinnedFans: some View {
         let fans = reader.info.fans
@@ -169,16 +170,22 @@ struct BatteryDetailView: View {
         // non-zero value if fans ever disappeared mid-session (an SMC read that starts failing). Measured
         // out here, "no fans" reports 0 and the cap arithmetic gets the truth either way.
         Group {
-            if !fans.isEmpty {
+            if FanSection.isShown(listed: fans.count, fanCount: reader.info.fanCount, mode: fanController.mode) {
                 VStack(alignment: .leading, spacing: 12) {
                     SectionCaption("🌀 Fans (live)") { FanHelperMenu(controller: fanController) }
                     FanModeControl(controller: fanController, fans: fans, fanCount: reader.info.fanCount)
-                    VStack(spacing: 8) {
-                        ForEach(fans) { fan in
-                            FanRow(fan: fan, showIndex: fans.count > 1,
-                                   manualTarget: fanController.mode == .manual
-                                       ? fanController.manualTargets[fan.index] ?? fan.actual : nil,
-                                   onCommit: { fanController.setTarget(fan: fan.index, rpm: $0) })
+                    if let note = FanSection.note(listed: fans.count, message: fanController.message) {
+                        Text(note).font(.caption2).foregroundStyle(.secondary)
+                    }
+                    // Not built without rows: an empty stack would still take the spacing around it.
+                    if !fans.isEmpty {
+                        VStack(spacing: 8) {
+                            ForEach(fans) { fan in
+                                FanRow(fan: fan, showIndex: fans.count > 1,
+                                       manualTarget: fanController.mode == .manual
+                                           ? fanController.manualTargets[fan.index] ?? fan.actual : nil,
+                                       onCommit: { fanController.setTarget(fan: fan.index, rpm: $0) })
+                            }
                         }
                     }
                     // Marks the pinned/scrolling boundary, mirroring the one the footer opens with.
