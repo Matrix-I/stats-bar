@@ -34,6 +34,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     private let cpuReader = CPUReader()
     private let gpuReader = GPUReader()
     private let memoryReader = MemoryReader()
+    private let diskReader = DiskReader()
     private let bluetoothReader = BluetoothReader()
     // Event-driven rather than polled, and shown only inside the Control Center hub — so it has no
     // menu-bar item and isn't a StatMetric.
@@ -232,7 +233,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         // refreshLabels leaves it alone; only the update dot changes it (see the sink below).
         configure(popover: controlCenterPopover,
                   root: ControlCenterView(battery: batteryReader, cpu: cpuReader, gpu: gpuReader,
-                                          memory: memoryReader,
+                                          memory: memoryReader, disk: diskReader,
                                           network: networkReader, bluetooth: bluetoothReader,
                                           displays: displayReader,
                                           updater: updater,
@@ -253,8 +254,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         }
 
         // The toggleable metrics, laid out strictly to the left of Control Center (Bluetooth →
-        // Network → Memory → GPU → CPU → Battery → Main). Each pairs its reader-typed detail view
-        // with the glyph builder refreshLabels rebuilds each tick; the Bluetooth glyph is static,
+        // Network → Disk → Memory → GPU → CPU → Battery → Main). Each pairs its reader-typed detail
+        // view with the glyph builder refreshLabels rebuilds each tick; the Bluetooth glyph is static,
         // so it's passed as a one-shot image with no live builder.
         addMetric(.battery, key: "showBatteryItem",
                   root: BatteryDetailView(reader: batteryReader, iosReader: iosReader, androidReader: androidReader,
@@ -277,6 +278,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
                   glyph: { [weak self] in self.map { s in
                       let pct = roundedInt(s.memoryReader.info.usagePercent)
                       return ("\(pct)", { symbolPercentMenuBarImage(symbol: "memorychip", percent: pct) })
+                  } })
+        addMetric(.disk, key: "showDiskItem",
+                  root: DiskDetailView(reader: diskReader),
+                  glyph: { [weak self] in self.map { s in
+                      let item = diskMenuBarItem(s.diskReader.info.capacity)
+                      return (item.key, item.render)
                   } })
         addMetric(.network, key: "showNetworkItem",
                   root: NetworkDetailView(reader: networkReader),
@@ -428,6 +435,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         case .cpu:       return cpuReader
         case .gpu:       return gpuReader
         case .memory:    return memoryReader
+        case .disk:      return diskReader
         case .network:   return networkReader
         case .bluetooth: return bluetoothReader
         }
@@ -485,7 +493,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
 
     /// Recomputes segment frames inside the unified status item so every visible metric sits
     /// strictly to the left of Control Center ("main") in canonical left-to-right order:
-    /// Bluetooth → Network → Memory → GPU → CPU → Battery → Main.
+    /// Bluetooth → Network → Disk → Memory → GPU → CPU → Battery → Main.
     private func relayoutStatusBar() {
         guard let button = statusItem.button else { return }
         let visibleMetrics: [(id: SegmentID, contentWidth: CGFloat)] = StatMetric.allCases
@@ -534,6 +542,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             return "GPU \(roundedInt(gpuReader.info.usagePercent))%"
         case .memory:
             return "Memory \(roundedInt(memoryReader.info.usagePercent))%"
+        case .disk:
+            return diskMenuBarItem(diskReader.info.capacity).label
         case .network:
             let info = networkReader.info
             return "Network up \(menuBarRate(info.uploadRate)), down \(menuBarRate(info.downloadRate))"

@@ -78,7 +78,8 @@ struct BatteryDetailView: View {
 
     // Fraction of the shown-on screen's height the popover may occupy before it starts scrolling.
     // screeninfo.swift holds a copy of this factor: change the two together.
-    private static let panelHeightFraction: CGFloat = 0.9
+    // Shared with the Disk popover.
+    static let panelHeightFraction: CGFloat = 0.9
 
     // Caps the popover so it never grows past `panelHeightFraction` of the screen it's shown on —
     // beyond that, the content scrolls instead of pushing the window further down.
@@ -86,7 +87,7 @@ struct BatteryDetailView: View {
 
     // Best guess before the popover window exists: the menu-bar screen (frame origin (0,0) in
     // AppKit's global space — rock-solid, unlike screens[] order or focus-following NSScreen.main).
-    private static var initialScreenHeight: CGFloat {
+    static var initialScreenHeight: CGFloat {
         let menuBarScreen = NSScreen.screens.first(where: { $0.frame.origin == .zero })
             ?? NSScreen.screens.first
             ?? NSScreen.main
