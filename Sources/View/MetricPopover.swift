@@ -49,7 +49,8 @@ struct MetricPopover<Content: View>: View {
     @ViewBuilder let content: Content
 
     @State private var contentHeight: CGFloat = 0
-    @State private var screenHeight: CGFloat = NSScreen.main?.visibleFrame.height ?? 800
+    /// Of the screen the popover is on; a guess until it has a window (see BatteryDetailView).
+    @State private var screenHeight = BatteryDetailView.initialScreenHeight
 
     private var maxContentHeight: CGFloat {
         max(200, screenHeight - PopoverMetrics.screenMargin - PopoverMetrics.headerHeight)
@@ -59,8 +60,10 @@ struct MetricPopover<Content: View>: View {
         VStack(spacing: 0) {
             header
             if contentHeight > maxContentHeight {
-                // No indicator: with "always show scroll bars" on, one takes its width out of the content,
-                // which is laid out for exactly this width and would be cut off at the side.
+                // No indicator: the content has exactly this width, and a legacy scroller ("always show
+                // scroll bars") takes 16 pt of it. Switching to overlay scrollers after the fact, with
+                // OverlayScrollerConfigurator as in Battery and Disk, whose content can give way, left
+                // it shifted by 8 pt.
                 ScrollView { sections }
                     .scrollIndicators(.never)
                     .frame(height: maxContentHeight)
@@ -224,13 +227,16 @@ struct Dashboard<Leading: View>: View {
 /// The dashboard ring of the CPU, RAM and GPU popovers: a percentage inside its breakdown.
 struct UsageRing: View {
     let label: String
-    let percent: Double
+    /// Nil when the machine publishes no figure: a dash, never 0 %.
+    let percent: Double?
     let segments: [(value: Double, color: Color)]
 
+    private var text: String { percent.map { "\(roundedInt($0))%" } ?? "—" }
+
     var body: some View {
-        RingGauge(label: label, value: "\(roundedInt(percent))%",
+        RingGauge(label: label, value: text,
                   segments: segments.map { .init(value: $0.value, color: $0.color) }, lineWidth: 10) {
-            Text("\(roundedInt(percent))%").font(.system(size: 18, weight: .medium)).monospacedDigit()
+            Text(text).font(.system(size: 18, weight: .medium)).monospacedDigit()
         }
         .frame(width: 94, height: 94)
     }

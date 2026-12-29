@@ -77,11 +77,14 @@ Seven further menu-bar items are optional, each with its own popover:
 - **CPU** — usage history, per-logical-core usage, frequency, thermal pressure (a row once it is above
   nominal), Low Power Mode, load average, and the top processes (right-click one to quit it). The figures
   Stats does not show (die temperature per core, load per core, chip) are in tooltips.
-- **GPU** — device, render and tiler utilisation as three rings over a usage-history chart, plus the
-  model, shader-core count, power draw and the memory the driver has mapped. The three utilisation
-  figures are kept separate because they answer different questions: a Metal compute kernel pegs the
-  device while leaving both pipeline stages at zero, so together they say whether the load is graphics
-  or compute. No ANE utilisation and no FPS — neither exists to read (see `Sources/View/GPUSection.swift`).
+- **GPU** — usage and memory history, frames per second, and the processes using the GPU (Apple silicon
+  only). Render and tiler utilisation, model, shader-core count, power draw, temperature and allocated
+  memory are in the usage ring's tooltip. Device, render and tiler are kept separate because they answer
+  different questions: a Metal compute kernel pegs the device while leaving both pipeline stages at zero,
+  so together they say whether the load is graphics or compute. Frames per second counts new frames
+  reaching all displays together, not the refresh rate. On chips that publish the Neural Engine's energy,
+  its load is an estimate, shown once the engine has been used; on other Apple silicon, the M6 among them,
+  it reads 0 %, as in Stats, and the tooltip says so (see `Sources/View/GPUSection.swift`).
 - **Memory** — App / Wired / Compressed / Cached Files / Free, with the same per-process list.
 - **Disk** — the startup disk: free space as Finder counts it, live read and write rates over a history
   chart, bytes moved since startup, file system and connection, and the processes behind the traffic. An
@@ -93,10 +96,11 @@ Seven further menu-bar items are optional, each with its own popover:
 - **Bluetooth** — connected accessories and their battery levels, including BLE devices that
   `system_profiler` does not report.
 
-The layout of the CPU popover follows [Stats](https://github.com/exelban/stats) by Serhiy Mytrovtsiy;
-the code is StatsBar's own. The button at the top left opens Activity Monitor and the one at the top
-right opens the hub, where Quit is. History is kept only while StatsBar runs. It is sampled every second
-with a popover open and more slowly otherwise, so its points are not evenly spaced in time.
+The layout of the CPU and GPU popovers follows [Stats](https://github.com/exelban/stats) by Serhiy
+Mytrovtsiy; the code is StatsBar's own. In each, the button at the top left opens Activity Monitor and
+the one at the top right opens the hub, where Quit is. History is kept only while StatsBar runs. Each
+metric is sampled every second while its popover or the hub is open, more slowly otherwise, and not at
+all while both are closed and its menu-bar item is hidden, so the points are not evenly spaced in time.
 
 **Attached displays** are listed in the StatsBar hub rather than getting an item of their own — they're
 event-driven, so there is nothing to poll: name, the resolution System Settings shows, the panel's real

@@ -14,9 +14,9 @@
 The user asked for StatsBar to match Stats in "both features and GUI" and accepted all six proposals ("Đồng ý cả 6"):
 
 1. Phases, one plan each: (1) these four popovers, this plan; (2) menu-bar widgets and Settings; (3) the remaining modules, without Remote, and without Disk, which #62 already did.
-2. What only StatsBar shows stays, placed in the matching section.
+2. What only StatsBar shows stays, placed in the matching section. Amended 2026-12-29, after the user compared the CPU popover with Stats: what Stats does not show goes to a tooltip and VoiceOver. The GPU popover follows the same rule (user, 2026-12-29).
 3. RAM "Free" keeps StatsBar's meaning (free as the kernel reports it, cache listed apart).
-4. ANE and FPS are added. ANE is labelled an estimate. Either is hidden on a Mac that has no data for it.
+4. ANE and FPS are added. ANE is labelled an estimate. Either is hidden on a Mac that has no data for it. Amended 2026-12-29: the GPU popover always has both rows, as Stats does; see Deviations, PR 2.
 5. StatsBar's sampling rates stay: slower with the popover closed, and network probes only with the Network popover open. The user was told the cost: unevenly spaced history, and a connectivity grid that starts empty.
 6. Header buttons follow Stats: left opens Activity Monitor; right opens the Control Center until phase 2 brings Settings. The Refresh/Quit footer goes; Quit stays in the Control Center.
 7. The core-order bug (see Prerequisite) is fixed first, in its own PR. Done: #60.
@@ -41,7 +41,7 @@ Invariant: each of the four popovers shows every figure and chart of its Stats c
 | Network: two-way history, connectivity grid, totals reset, download/upload columns, 8 processes, interface details button | in (Tasks 1, 4, 5) |
 | Network, StatsBar only: IPv6, public IP with flag and its switch, SSID and signal, DNS | in (Task 5), kept |
 | GPU: usage and memory history, processes, FPS, ANE estimate | in (Tasks 1, 2, 3, 5) |
-| GPU, StatsBar only: render, tiler, power, allocated memory, temperature, model, cores, second GPU | in (Task 5), kept |
+| GPU, StatsBar only: render, tiler, power, allocated memory, temperature, model, cores, second GPU | in (Task 5), in the usage ring's tooltip (user rule of 2026-12-29 for CPU, applied to GPU) |
 | Per-core percentage as text | in (Task 5), in each column's tooltip (user, 2026-12-29) |
 | Battery, Bluetooth and Control Center popovers | none: they use `SectionCaption`, `InfoRow`, `BarView`, which do not change |
 | Menu-bar glyphs, Settings, user-chosen colours, history length and process count, keyboard shortcuts | out (phase 2, user-approved) |
@@ -72,7 +72,7 @@ What to apply is `.sdd/slices/slice-{cpu,gpu,ram,net}.patch`, cut from the tasks
 - Each PR also carries its own bullet in the README and its own `actions:` argument in `StatsBarApp.swift`. The README paragraph on the layout names only the popovers done so far.
 - Each PR is checked by itself: the mutants of its own code, `./run_tests.sh`, TYPECHECK for both architectures, `./build_app.sh --no-launch`, the harness (popovers not done yet are rendered too, without `actions:`), and one independent code review. The rest of Task 6 is done for each PR as far as it applies; its grep for removed names finds `historyCapacity` until PR 2, `LegendRow` until PR 3, and `NetworkSection(` and `ProcessTableHeader` until PR 4.
 - The next branch may start before the previous PR is merged, but it is pushed only after it has been rebased onto the `origin/main` that contains that PR. PRs are squash-merged, so rebase with `git rebase --onto origin/main <previous branch>`. A pushed branch is never rewritten: review fixes are further commits.
-- Deviations. What was built differs from the tasks' code here, so the byte-for-byte comparison no longer holds in these places, and slices cut again must keep them. PR 1: after the user compared the popover with Stats (2026-12-29), what Stats does not show is not visible in the CPU popover but in tooltips and VoiceOver (die temperature and percentage per core, die zones, load per core, chip, nominal thermal state); the Thermal row shows only when the state is not nominal; the height cap is the visible screen height minus `PopoverMetrics.screenMargin` (40 pt), not `screenShare`; comments that spoke of the old temperature ring and cells, or of where these figures are shown, are corrected.
+- Deviations. What was built differs from the tasks' code here, so the byte-for-byte comparison no longer holds in these places, and slices cut again must keep them. PR 1: after the user compared the popover with Stats (2026-12-29), what Stats does not show is not visible in the CPU popover but in tooltips and VoiceOver (die temperature and percentage per core, die zones, load per core, chip, nominal thermal state); the Thermal row shows only when the state is not nominal; the height cap is the visible screen height minus `PopoverMetrics.screenMargin` (40 pt), not `screenShare`; comments that spoke of the old temperature ring and cells, or of where these figures are shown, are corrected; the shared `Dashboard` has a `contentShape` before `help` and repeats `help` as an accessibility hint. PR 2: `framesPerSecond` needs at least 0.2 s, because a change of Low Power Mode re-reads at once; swap counts are added with saturation and negative ones skipped; FPS reads "n/a" until its counter has moved once; a missing device utilisation is a dash without a history chart, not 0 %; process rows from before a long close are dropped on opening; `MetricPopover` takes the first screen height from `BatteryDetailView`; the README and the comment on `standardCapacity` are more exact about history; the GPU popover has no Details section, as in Stats, and the figures StatsBar alone reads are in the usage ring's tooltip; the three dashboard rows (ANE utilization, Memory usage, FPS) are always there, as in Stats (user, 2026-12-29, screenshot), and without data ANE reads 0 % on Apple silicon, as in Stats (user, 2026-12-29), while FPS and memory read "n/a", so the "hidden" of Confirmed Requirement 4 no longer holds for the GPU dashboard, and that the ANE figure is an estimate is said in its tooltip, not in its label.
 - In between, the popovers not done yet keep their old layout. The one visible exception: after PR 1 the GPU popover's old layout shows the new history chart, taller, with a gradient and without its plate, until PR 2. A few comments also speak of all four popovers, or of the old ones, before the PR that makes them true.
 
 ## Impact Map
@@ -101,14 +101,14 @@ What to apply is `.sdd/slices/slice-{cpu,gpu,ram,net}.patch`, cut from the tasks
 |---|---|
 | App just started | empty charts, "Checking…", "Measuring…" (`ConnectivityHistoryTests.empty`, `ProcessGPUShareTests.firstSample`) |
 | Popover reopened within 0.5 s of a tick | no extra chart point (`UsageHistoryReadingTests.tooSoonIsDropped`) |
-| GPU popover reopened after more than 10 s | "Measuring…", then the table (`ProcessGPUShareTests.longGap`); FPS "—" for one second |
+| GPU popover reopened after more than 10 s | "Measuring…", then the table (`ProcessGPUShareTests.longGap`); FPS "n/a" for one second |
 | Menu-bar item hidden and popover closed | the reader stops, so its history pauses, as its other figures do now |
 | `showPublicIP` stored as off | respected; same key |
 | `showNetworkInterfaceDetails` not stored | on: these rows were always visible |
 | No network | "No active network connection.", as now |
 | GPU without per-process time (Intel, AMD) | "Measuring…" for about a second after opening, then no Top processes section |
-| Chip without ANE energy channels (M6, checked on this Mac) | no ANE figure |
-| ANE channel that exists but has only read 0 (recorded for an M1 Pro) | no ANE figure until it first moves (`GPUActivityTests.withheldUntilItMoves`) |
+| Chip without ANE energy channels (M6, checked on this Mac) | ANE reads 0 % on Apple silicon |
+| ANE channel that exists but has only read 0 (recorded for an M1 Pro) | ANE reads 0 % on Apple silicon until it first moves (`GPUActivityTests.withheldUntilItMoves`) |
 
 ## Global Constraints
 
@@ -139,7 +139,7 @@ swiftc -parse-as-library -target "$(uname -m)-apple-macos13" -sdk /Library/Devel
 
 ## Risks & Rollback
 
-- IOReport swap channels and the `AppUsage` registry key are undocumented → every step can fail, and the row or section is then hidden → revert Task 3.
+- IOReport swap channels and the `AppUsage` registry key are undocumented → every step can fail, and the row or section is then hidden, except the GPU dashboard's rows, which read "n/a" or, for ANE on Apple silicon, 0 % → revert Task 3.
 - ANE: no channel on this M6, so the estimate cannot be checked here. Only its arithmetic is tested. The executor reports this gap, and the PR says so.
 - Intel: the code is type-checked for x86_64, not run.
 - Popovers taller than the screen → `MetricPopover` scrolls (the harness renders CPU this way).

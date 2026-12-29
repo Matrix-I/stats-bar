@@ -1,7 +1,8 @@
 // GPUPowerMeter.swift — whole-GPU power draw from the private IOReport framework, the same
 // undocumented surface CPUFrequency reads and with the same fail-soft contract: if the library, a
 // symbol, the group or the channel is missing, `isAvailable` stays false, `sample()` returns nil and
-// the panel hides the row rather than printing a fabricated zero.
+// the panel leaves the power figure out rather than printing a fabricated zero. What it prints for the
+// Neural Engine then is GPUSection's choice.
 //
 // It subscribes once to the "Energy Model" group and diffs its cumulative counters, because the SoC
 // publishes ENERGY, not power — watts are a quotient this app forms (GPUEnergy.watts, where the unit
@@ -27,12 +28,21 @@ final class GPUPowerMeter {
 
     // The plain-counter call, which only this reader needs; the rest are IOReportLibrary's.
     private typealias SimpleGetIntegerValue = @convention(c) (CFDictionary, Int32) -> Int64
+    private typealias UnitLabel = @convention(c) (CFDictionary) -> Unmanaged<CFString>?
+
+    /// Average draw over the interval between two samples. Each half is nil when the chip publishes no
+    /// channel for it.
+    struct Reading {
+        var gpuWatts: Double?
+        var neuralEngineWatts: Double?
+    }
 
     private var createSamples: IOReportLibrary.CreateSamples?
     private var createDelta: IOReportLibrary.CreateSamplesDelta?
     private var getName: IOReportLibrary.GetChannelName?
     private var simpleValue: SimpleGetIntegerValue?
     private var iterate: IOReportLibrary.IterateFn?
+    private var unitLabel: UnitLabel?
 
     private var subscription: AnyObject?
     private var subbed: CFMutableDictionary?
@@ -58,14 +68,16 @@ final class GPUPowerMeter {
         self.getName = io.channelName
         self.simpleValue = simpleValue
         self.iterate = io.iterate
+        // Only the Neural Engine half needs it, so a macOS without it loses nothing else.
+        self.unitLabel = io.symbol("IOReportChannelGetUnitLabel", as: UnitLabel.self)
         self.subscription = sub
         self.subbed = subbedRaw?.takeRetainedValue() ?? ch
         isAvailable = true
     }
 
-    /// Average watts over the interval since the previous call, or nil while unavailable and on the
+    /// Average draw over the interval since the previous call, or nil while unavailable and on the
     /// first call after a reset (which only primes the baseline).
-    func sample() -> Double? {
+    func sample() -> Reading? {
         guard isAvailable, let createSamples, let createDelta, let subbed else { return nil }
         let now = DispatchTime.now()
         guard let current = createSamples(subscription, subbed, nil)?.takeRetainedValue() else { return nil }
@@ -78,8 +90,9 @@ final class GPUPowerMeter {
         // failure it prevents is a crash in a background tick.
         guard now.uptimeNanoseconds >= prevAt.uptimeNanoseconds else { return nil }
         let seconds = Double(now.uptimeNanoseconds - prevAt.uptimeNanoseconds) / 1e9
-        guard let nanojoules = energyDelta(delta) else { return nil }
-        return GPUEnergy.watts(nanojoules: nanojoules, seconds: seconds)
+        return Reading(
+            gpuWatts: energyDelta(delta).flatMap { GPUEnergy.watts(nanojoules: $0, seconds: seconds) },
+            neuralEngineWatts: seconds > 0 ? neuralEngineJoules(delta).map { $0 / seconds } : nil)
     }
 
     /// Drop the baseline so the next sample() re-primes instead of diffing against a stale snapshot.
@@ -102,5 +115,21 @@ final class GPUPowerMeter {
             return 0
         })
         return Self.energyChannels.compactMap { found[$0] }.first
+    }
+
+    /// The Neural Engine's channels ("ANE", "ANE0", one per die) added together. nil when there is none,
+    /// as on an M6, or when one of them carries a unit GPUActivity does not know.
+    private func neuralEngineJoules(_ delta: CFDictionary) -> Double? {
+        guard let iterate, let getName, let simpleValue else { return nil }
+        var parts: [Double?] = []
+        iterate(delta, { [unitLabel] channel in
+            guard let name = getName(channel)?.takeUnretainedValue() as String?, name.hasPrefix("ANE")
+            else { return 0 }
+            parts.append(GPUActivity.joules(simpleValue(channel, 0),
+                                            unit: unitLabel?(channel)?.takeUnretainedValue() as String?))
+            return 0
+        })
+        guard !parts.isEmpty, !parts.contains(where: { $0 == nil }) else { return nil }
+        return parts.compactMap { $0 }.reduce(0, +)
     }
 }

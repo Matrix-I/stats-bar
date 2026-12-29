@@ -1,11 +1,11 @@
-// IOReport.swift — loads the private IOReport framework for the two readers that need it, CPUFrequency
-// and GPUPowerMeter. Live I/O (dlopen, dlsym), so it stays in Reader rather than Core.
+// IOReport.swift — loads the private IOReport framework for the three readers that need it, CPUFrequency,
+// GPUPowerMeter and FrameMeter. Live I/O (dlopen, dlsym), so it stays in Reader rather than Core.
 //
 // Nothing here is declared in a header: the signatures are reverse-engineered, stable across recent
 // macOS releases, and free to disappear in the next one. So every step can fail and says so — `init?`
-// is nil when the library or one of the symbols both readers use is missing, and a reader asks for
-// the symbols only it needs through `symbol(_:as:)`, so that one of those going away hides that
-// reader's row and leaves the other's alone.
+// is nil when the library or one of the symbols the readers share is missing, and a reader asks for
+// the symbols only it needs through `symbol(_:as:)`, so that one of those going away costs that
+// reader's figure and leaves the others' alone.
 
 import Foundation
 

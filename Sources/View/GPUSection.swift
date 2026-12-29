@@ -1,169 +1,162 @@
-// GPUSection.swift — the GPU menu-bar item's popover: a centred "GPU" title, one ring per
-// utilisation figure the driver publishes, a USAGE HISTORY chart of the headline figure, and a
-// DETAILS block. Laid out to match the other metric popovers (its own menu-bar item, its own
-// window-visibility reporter driving the reader's cadence).
+// GPUSection.swift — the GPU menu-bar item's popover, laid out like Stats' GPU popup: the usage ring with
+// the Neural Engine, memory and frames per second beside it, a usage and a memory history, and the
+// processes using the GPU.
 //
-// Three rings rather than one because the three figures answer different questions — GPUStatistics'
-// header has the compute-versus-render measurement that establishes they are not the same number —
-// and each is rendered only when the driver actually published it, so a non-tile-based GPU shows one
-// ring instead of two empty ones.
+// What only StatsBar reads is in the usage ring's tooltip: model, core count, the render and tiler shares
+// (they answer a question the headline cannot, GPUStatistics' header has the measurement), power,
+// allocated memory, temperature and any further GPU. It is not visible because the popover shows only what
+// Stats shows, as the CPU one does, and it is not dropped because nothing else in the app gives it.
 //
-// Two figures that a GPU panel is often expected to carry are deliberately ABSENT, because neither
-// is obtainable rather than because they were overlooked:
-//   • ANE (Neural Engine) utilisation. There is no such counter. The ANE's registry entry publishes
-//     its core count and a binary power state and nothing else, and the IOReport "ANE0" energy
-//     channel reads a flat 0 on this SoC while the neighbouring "GPU Energy" channel moves — so even
-//     an energy proxy is unavailable here, let alone a percentage.
-//   • Frames per second. The GPU publishes no frame counter, and the display's refresh rate — which
-//     is readable, and is what a "60" in this position would really be — is a property of the panel,
-//     not a measure of what the GPU rendered. It is already shown, correctly labelled, in the
-//     Control Center's DISPLAYS section.
+// A figure the machine does not publish is not shown as zero. The three rows beside the ring are always
+// there, as in Stats, and read "n/a"; elsewhere the figure is left out. The one exception is the Neural
+// Engine on Apple silicon, which reads 0 % without a figure, as on an M6, which has no energy channel for
+// it: the user's choice, to match Stats, and the row's tooltip tells it apart from a measured zero.
+// GPUActivity says why the figure is only an estimate where there is one.
 
 import SwiftUI
 import AppKit
 
-/// Colour key shared by the rings and the DETAIL rows, in the order the pipeline runs.
+/// Colour of the usage ring.
 enum GPUPalette {
     static let device = Color.blue
-    static let renderer = Color.indigo
-    static let tiler = Color.teal
-    static let idle = Color.gray.opacity(0.5)
+}
+
+/// The usage ring with its tooltip. A type of its own because `figures` names the Dashboard's leading
+/// view before that view is built.
+private struct GPURing: View {
+    let percent: Double?
+    let help: String
+
+    var body: some View {
+        UsageRing(label: "GPU usage", percent: percent,
+                  segments: percent.map { [($0 / 100, GPUPalette.device)] } ?? [])
+            .contentShape(Rectangle())
+            .help(help)
+            // Again for VoiceOver, as for the figures beside it: the ring's element need not
+            // inherit `.help`.
+            .accessibilityHint(help)
+    }
 }
 
 struct GPUDetailView: View {
     @ObservedObject var reader: GPUReader
+    let actions: PopoverActions
 
     private var info: GPUInfo { reader.info }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            Text("GPU")
-                .font(.system(size: 19.5, weight: .semibold))
-                .frame(maxWidth: .infinity, alignment: .center)
-
-            if info.primary == nil {
+        MetricPopover(title: "GPU", activityMonitorTab: nil, actions: actions,
+                      onVisibilityChange: { reader.setPanelOpen($0) }) {
+            if let gpu = info.primary {
+                dashboard(gpu)
+                if gpu.stats.deviceUtilization != nil {
+                    PopoverCaption("Usage history")
+                    HistoryChart(label: "GPU usage history", history: info.history, color: popoverChartColor)
+                }
+                if gpu.stats.inUseMemory != nil {
+                    PopoverCaption("Memory usage history")
+                    // Against its own peak: this is system RAM, so there is no pool size to measure it by.
+                    HistoryChart(label: "GPU memory history", history: info.memoryHistory, color: popoverChartColor,
+                                 maximum: info.memoryHistory.peak, height: 45,
+                                 format: { fmtBytes(UInt64(max(0, roundedInt($0)))) })
+                }
+                topProcesses
+            } else {
                 // Said rather than drawn as zeroes. Every Mac has an accelerator, so an empty list
-                // means the read failed, and three rings at 0 % would report an idle GPU instead.
+                // means the read failed, and a ring at 0 % would report an idle GPU instead.
                 Text("No GPU reported by the IOKit registry.")
                     .font(.system(size: 12))
                     .foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, alignment: .center)
                     .padding(.vertical, 12)
+            }
+        }
+    }
+
+    // MARK: Dashboard
+
+    private func dashboard(_ gpu: GPUDevice) -> some View {
+        let stats = gpu.stats
+        let missing = "n/a"
+        // Without a figure Stats prints 0 % on Apple silicon. An Intel Mac has no Neural Engine.
+        #if arch(arm64)
+        let aneMissing = (value: "0%", note: " Shown as 0%, as in Stats.")
+        #else
+        let aneMissing = (value: missing, note: "")
+        #endif
+        let ane = info.neuralEnginePercent
+        let fps = info.hasFrameCounter ? info.framesPerSecond : nil
+        let figures: [Dashboard<GPURing>.Figure] = [
+            .init(symbol: "cpu", value: ane.map { "\(roundedInt($0))%" } ?? aneMissing.value, caption: "ANE utilization",
+                  help: ane == nil
+                      ? "No Neural Engine figure is available." + aneMissing.note
+                      : "Estimated from the Neural Engine's power draw. macOS publishes no usage figure."),
+            .init(symbol: "memorychip", value: stats.inUseMemory.map { fmtBytes($0) } ?? missing,
+                  caption: "Memory usage"),
+            .init(symbol: "waveform.path.ecg", value: fps.map { "\(roundedInt($0))" } ?? missing, caption: "FPS",
+                  help: "New frames shown per second, all displays together."),
+        ]
+        // Not info.usagePercent, which reads a missing figure as 0 for the glyph and the hub.
+        let usage = stats.deviceUtilization
+        return Dashboard(figures: figures) {
+            GPURing(percent: usage, help: ringHelpLines(gpu).joined(separator: "\n"))
+        }
+    }
+
+    // MARK: Ring tooltip
+
+    private func ringHelpLines(_ gpu: GPUDevice) -> [String] {
+        var lines = ["Model: \(gpu.name)"]
+        if let cores = gpu.coreCount {
+            lines.append("Cores: \(cores)")
+        }
+        if let v = gpu.stats.rendererUtilization {
+            lines.append("Render utilization: \(roundedInt(v))%")
+        }
+        if let v = gpu.stats.tilerUtilization {
+            lines.append("Tiler utilization: \(roundedInt(v))%")
+        }
+        if let w = info.powerWatts {
+            // Two decimals for the low single digits — a lightly loaded GPU sits there, and
+            // whole watts would round most of that band to the same number. It is NOT to save the
+            // idle reading: an Apple GPU power-gates to a measured 0.0004 W, so "0.00 W" is the
+            // honest rendering of an idle GPU rather than a rounding casualty.
+            lines.append("Power: \(String(format: "%.2f W", w))")
+        }
+        if let alloc = gpu.stats.allocatedMemory {
+            // "Allocated" and not "Total" or "VRAM": on Apple Silicon this is system RAM the
+            // driver has taken, not a dedicated pool, so naming it as a capacity would invent
+            // a ceiling the hardware does not have.
+            lines.append("Memory allocated: \(fmtBytes(alloc))")
+        }
+        if let temp = gpu.temperatureC {
+            lines.append("Temperature: \(String(format: "%.1f°C", temp))")
+        }
+        // A second accelerator is real on the dual-GPU Intel Macs. The ring describes the first
+        // one; the rest get a line each rather than being dropped, because "which GPU is this
+        // reading from" is otherwise unanswerable from the panel.
+        for other in info.devices.dropFirst() {
+            let usage = other.stats.deviceUtilization.map { "\(roundedInt($0))%" } ?? "—"
+            lines.append("\(other.name): \(usage)")
+        }
+        return lines
+    }
+
+    // MARK: Top processes
+
+    /// Absent, title included, once a measurement has come back empty: that is a driver which keeps no
+    /// per-process time, not a quiet moment, since idle processes are listed too.
+    @ViewBuilder
+    private var topProcesses: some View {
+        if info.topProcesses?.isEmpty != true {
+            PopoverCaption("Top processes")
+            if let processes = info.topProcesses {
+                StatProcessTableHeader(columns: [.text("Usage")])
+                ForEach(processes) { p in
+                    StatProcessRow(pid: p.pid, icon: p.icon, name: p.name, figures: [.init(text: String(format: "%.1f%%", p.percent))])
+                }
             } else {
-                rings
-                usageHistory
-                details
-            }
-
-            Divider()
-
-            HStack {
-                Button("Refresh") { reader.refresh() }
-                Spacer()
-                Button("Quit") { NSApp.terminate(nil) }
-            }
-            .controlSize(.small)
-        }
-        .padding(14)
-        .frame(width: 300)
-        .fixedSize(horizontal: false, vertical: true)
-        .background(WindowVisibilityReporter(onChange: { reader.setPanelOpen($0) }))
-    }
-
-    // MARK: Rings
-
-    /// The utilisation figures the primary GPU actually published, in pipeline order. Built as a list
-    /// so the ring row and the DETAIL rows below agree by construction about which ones exist.
-    private var utilisations: [(label: String, value: Double, color: Color)] {
-        guard let stats = info.primary?.stats else { return [] }
-        var out: [(String, Double, Color)] = []
-        if let v = stats.deviceUtilization   { out.append(("Utilization", v, GPUPalette.device)) }
-        if let v = stats.rendererUtilization { out.append(("Render", v, GPUPalette.renderer)) }
-        if let v = stats.tilerUtilization    { out.append(("Tiler", v, GPUPalette.tiler)) }
-        return out
-    }
-
-    @ViewBuilder
-    private var rings: some View {
-        // 72 pt rings at 18 pt spacing fit three across the 272 pt of content this popover has
-        // between its padding; two or one simply centre in the same row.
-        HStack(spacing: 18) {
-            ForEach(utilisations, id: \.label) { u in
-                VStack(spacing: 8) {
-                    RingGauge(label: "GPU \(u.label.lowercased())", value: "\(roundedInt(u.value))%",
-                              segments: [.init(value: u.value / 100, color: u.color)]) {
-                        Text("\(roundedInt(u.value))%")
-                            .font(.system(size: 18, weight: .semibold))
-                            .monospacedDigit()
-                    }
-                    .frame(width: 72, height: 72)
-
-                    Text(u.label).font(.system(size: 12, weight: .medium)).foregroundStyle(.primary)
-                        .accessibilityHidden(true)   // part of the ring's name
-                }
-            }
-        }
-        .frame(maxWidth: .infinity)
-        .padding(.vertical, 6)
-    }
-
-    // MARK: History
-
-    @ViewBuilder
-    private var usageHistory: some View {
-        SectionCaption("USAGE HISTORY")
-        HistoryChart(label: "GPU usage history", history: info.history, color: GPUPalette.device)
-    }
-
-    // MARK: Details
-
-    @ViewBuilder
-    private var details: some View {
-        SectionCaption("DETAILS")
-        VStack(spacing: 6) {
-            if let gpu = info.primary {
-                InfoRow(label: "Model", value: gpu.name)
-                if let cores = gpu.coreCount {
-                    InfoRow(label: "Cores", value: "\(cores)")
-                }
-            }
-
-            ForEach(utilisations, id: \.label) { u in
-                LegendRow(color: u.color, label: u.label == "Utilization" ? u.label : "\(u.label) utilization",
-                          value: "\(roundedInt(u.value))%")
-            }
-
-            if let w = info.powerWatts {
-                // Two decimals for the low single digits — a lightly loaded GPU sits there, and
-                // whole watts would round most of that band to the same number. It is NOT to save the
-                // idle reading: an Apple GPU power-gates to a measured 0.0004 W, so "0.00 W" is the
-                // honest rendering of an idle GPU rather than a rounding casualty.
-                InfoRow(label: "Power", value: String(format: "%.2f W", w))
-            }
-
-            if let stats = info.primary?.stats {
-                if let used = stats.inUseMemory {
-                    InfoRow(label: "Memory in use", value: fmtBytes(used))
-                }
-                if let alloc = stats.allocatedMemory {
-                    // "Allocated" and not "Total" or "VRAM": on Apple Silicon this is system RAM the
-                    // driver has taken, not a dedicated pool, so naming it as a capacity would invent
-                    // a ceiling the hardware does not have.
-                    InfoRow(label: "Memory allocated", value: fmtBytes(alloc))
-                }
-            }
-
-            // Display GPU temperature if available
-            if let temp = info.primary?.temperatureC {
-                InfoRow(label: "Temperature", value: String(format: "%.1f°C", temp))
-            }
-
-            // A second accelerator is real on the dual-GPU Intel Macs. The rings above describe the
-            // first one; the rest get a row each rather than being dropped, because "which GPU is
-            // this reading from" is otherwise unanswerable from the panel.
-            ForEach(info.devices.dropFirst()) { other in
-                InfoRow(label: other.name,
-                        value: other.stats.deviceUtilization.map { "\(roundedInt($0))%" } ?? "—")
+                ProcessTablePlaceholder(text: "Measuring…")
             }
         }
     }

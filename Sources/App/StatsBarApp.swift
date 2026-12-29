@@ -274,7 +274,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
                       return ("\(pct)", { symbolPercentMenuBarImage(symbol: "cpu", percent: pct) })
                   } })
         addMetric(.gpu, key: "showGPUItem",
-                  root: GPUDetailView(reader: gpuReader),
+                  root: GPUDetailView(reader: gpuReader, actions: actions),
                   glyph: { [weak self] in self.map { s in
                       let pct = roundedInt(s.gpuReader.info.usagePercent)
                       return ("\(pct)", { symbolPercentMenuBarImage(symbol: gpuMenuBarSymbol, percent: pct) })

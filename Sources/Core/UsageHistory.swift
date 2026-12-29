@@ -13,7 +13,8 @@ import Foundation
 import CoreGraphics
 
 struct UsageHistory: Equatable {
-    /// The window every popover chart uses: three minutes at the 1 Hz cadence of an open panel, and
+    /// The window of the charts of the CPU, RAM, Network and GPU popovers; Disk has its own
+    /// (DiskActivity.historyCapacity). Three minutes at the 1 Hz cadence of an open panel, and
     /// longer than that while it is closed and the readers slow down.
     static let standardCapacity = 180
 

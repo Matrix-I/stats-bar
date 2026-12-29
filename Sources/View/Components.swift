@@ -61,7 +61,7 @@ struct SectionCaption<Trailing: View>: View {
 /// A circular gauge: a faint full-circle track with one or more coloured arcs starting at 12
 /// o'clock and running clockwise, plus arbitrary centre content. The CPU popover's usage ring is built
 /// on it (a red System arc followed by a blue User arc, tying the ring to the coloured Details rows
-/// below), as are the rings of the GPU, memory and Disk panels. Segment values are fractions of the
+/// below), as are the GPU ring and the rings of the memory and Disk panels. Segment values are fractions of the
 /// full circle (0…1) and are laid down cumulatively.
 struct RingGauge<Center: View>: View {
     struct Segment { let value: Double; let color: Color }
