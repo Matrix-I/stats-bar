@@ -188,8 +188,8 @@ struct NetworkSection: View {
 
     // MARK: Top processes
 
-    /// Who is actually using the link, below the addresses. Reuses the CPU/RAM tables' ProcessRow so
-    /// all three read identically — icon, name, one right-aligned figure, and a right-click "Quit"
+    /// Who is actually using the link, below the addresses. Uses ProcessRow, which only the Disk
+    /// popover shares — icon, name, one right-aligned figure, and a right-click "Quit"
     /// for rows that resolve to a running application.
     ///
     /// The figure is download and upload combined; see ProcessNetworkRate for why one number. A VPN

@@ -291,7 +291,7 @@ struct ControlCenterView: View {
 
     private func pct(_ v: Double) -> Int { roundedInt(v) }
 
-    /// Usage ramp shared with the CPU/RAM tabs: green under 70%, orange under 85%, red above.
+    /// Usage ramp shared with the Disk popover: green under 70%, orange under 85%, red above.
     private func usageTint(_ p: Double) -> Color { p < 70 ? .green : (p < 85 ? .orange : .red) }
 
     /// Battery ramp: red at/under 20%, orange at/under 40%, green above.

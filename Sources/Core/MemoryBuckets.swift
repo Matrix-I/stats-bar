@@ -1,6 +1,6 @@
 // MemoryBuckets.swift — the physical-RAM arithmetic: kernel page counts in, the App / Wired /
-// Compressed / Cached / Free buckets Activity Monitor shows out, plus the fractions the segmented bar
-// and the two rings draw.
+// Compressed / Cached / Free buckets out, with Used and Free as Stats shows them, Activity Monitor's
+// Used beside them, and the fractions the ring and the segmented bar draw.
 //
 // Split out of MemoryInfo, which also carries the TOP PROCESSES list and with it AppKit (NSImage) and
 // so cannot be reached from a test. That split is worth the forwarding it costs, because ALL THREE
@@ -17,13 +17,11 @@
 // measured like every other bucket and what the buckets do not cover is named `reserved` instead of
 // being quietly called free. A remainder cannot be wrong about only one thing.
 //
-// The second consequence of that shape was the denominator. Every fraction divided by the nameplate,
-// which includes memory the VM cannot hand out, while Used left that memory out, so the usage ring read
-// 81% against 84% of managed RAM, the colour ramp fired a band late, and the menu-bar percentage could
-// not exceed 96%. The bar's fractions divide by `total`, the RAM actually under management.
-//
-// Used and the usage percentage follow Activity Monitor instead: its Memory Used includes the carveout,
-// so they are taken over `installed`, and still reach 100% because the carveout is on both sides.
+// Used, the usage percentage and the popover's "Free" follow Stats: Used is App + Wired + Compressed
+// over the nameplate, and Free is everything else, cache and carveout included. That is a remainder on
+// purpose, shown under Stats' definition, so the menu-bar percentage tops out below 100 % by the size of
+// the carveout. The measured free pages stay a figure of their own, and so does Activity Monitor's Used,
+// which counts purgeable pages and the carveout as used; the ring's tooltip has both.
 
 import Foundation
 
@@ -63,22 +61,19 @@ struct VMPageCounts: Equatable {
 }
 
 struct MemoryBuckets: Equatable {
-    /// The nameplate: hw.memsize, the figure on the spec sheet. For the headline, and the denominator of
-    /// `usedFraction` only, whose numerator includes `reserved`.
+    /// The nameplate: hw.memsize, the figure on the spec sheet, and the denominator of every fraction.
     ///
     /// It is not the amount of RAM the VM manages, and the gap is not small. macOS reserves a
     /// firmware/kernel carveout that the page counters never account for: 644,595,712 bytes on a 16 GiB
     /// M1 Pro, which xnu publishes as the difference between `hw.memsize` (max_mem_actual) and
     /// `hw.memsize_usable` (max_mem), and seeds `vm_page_wire_count` against the smaller of the two
-    /// (osfmk/vm/vm_resident.c). Dividing by this number while leaving the carveout out of the numerator
-    /// is what made the usage ring read 81%, put the colour ramp a band late, and capped the menu-bar
-    /// figure at 96%.
+    /// (osfmk/vm/vm_resident.c).
     var installed: UInt64 = 0    // bytes — hw.memsize
     var app: UInt64 = 0          // bytes — "App Memory": resident anonymous, non-purgeable
     var wired: UInt64 = 0        // bytes — wired down (kernel / pinned)
     var compressed: UInt64 = 0   // bytes — held by the VM compressor
     var cached: UInt64 = 0       // bytes — "Cached Files": file-backed + purgeable, reclaimable
-    var purgeable: UInt64 = 0    // bytes — the part of `cached` that `used` counts as well
+    var purgeable: UInt64 = 0    // bytes — the part of `cached` that `activityMonitorUsed` counts as well
     /// bytes — genuinely free pages, MEASURED rather than left over. See the type header.
     var free: UInt64 = 0
     var swapUsed: UInt64 = 0     // bytes — swap in use
@@ -106,13 +101,22 @@ struct MemoryBuckets: Equatable {
                         ? pages.internalPages - pages.purgeable : 0)
         // "Cached Files" — resident file-backed pages, plus the purgeable pages just excluded from App
         // Memory. Both hold data the kernel can drop on demand, but they are NOT free: without this
-        // bucket the Free remainder swallows them and the panel over-reports free RAM by gigabytes.
-        // The purgeable part is also kept by itself, because `used` counts it too.
+        // bucket nothing names them and `reserved` swallows them, gigabytes passed off as firmware's.
+        // The purgeable part is also kept by itself, because `activityMonitorUsed` counts it too.
         out.purgeable = bytes(pages.purgeable)
         out.cached = bytes(pages.external) + out.purgeable
         out.swapUsed = swapUsed
         return out
     }
+
+    /// Memory used as Stats counts it: what cannot be handed to another program without first being
+    /// compressed, swapped or unwired. File cache, purgeable pages and the carveout are left out.
+    var used: UInt64 { app + wired + compressed }
+
+    /// The popover's "Free", as in Stats: whatever `used` is not, so `cached + free + reserved` on a
+    /// consistent reading. Not the free pages, which are `free`. Guarded: `used` can pass `installed`
+    /// (a wired page counted in App too), and unsigned `-` traps.
+    var available: UInt64 { installed > used ? installed - used : 0 }
 
     /// Memory Used as Activity Monitor reports it: installed − file-backed − free, written here as the
     /// buckets that make it up. Purgeable is therefore in both this and Cached Files. The two forms agree
@@ -121,23 +125,22 @@ struct MemoryBuckets: Equatable {
     /// readings matched to same-second vm_stat output on one 24 GiB Apple Silicon Mac, where App + Wired
     /// + Compressed alone read about 0.7 GiB low.
     ///
-    /// Plain `+`: these are parts of physical RAM, so the sum can't come near UInt64's ceiling — and
-    /// were that assumption ever to break, trapping beats a silent wrap.
-    var used: UInt64 { app + wired + compressed + purgeable + reserved }
+    /// Plain `+`, here and in `used`: these are parts of physical RAM, so the sum can't come near
+    /// UInt64's ceiling — and were that assumption ever to break, trapping beats a silent wrap.
+    var activityMonitorUsed: UInt64 { app + wired + compressed + purgeable + reserved }
 
-    /// The RAM the VM actually manages, and the denominator for the bar and pressure fractions. Built
-    /// from App + Wired + Compressed rather than `used`, which includes `reserved` and so depends on
-    /// this. Derived from the buckets rather than read from a sysctl, so it needs no
-    /// `hw.memsize_usable` — a key that is not guaranteed on every Mac this ships to — and stays right
-    /// in a VM and on Intel.
+    /// The RAM the VM actually manages, and what `reserved` is measured against. Derived from the buckets
+    /// rather than read from a sysctl, so it needs no `hw.memsize_usable` — a key that is not guaranteed
+    /// on every Mac this ships to — and stays right in a VM and on Intel.
     ///
     /// It differs from `installed` by the carveout described there. Measured on a 16 GiB M1 Pro this
     /// sum lands within about 4 MB of `hw.memsize_usable` across hundreds of samples, the remainder
     /// being pages in flight between queues during a non-atomic read.
     var total: UInt64 { app + wired + compressed + cached + free }
 
-    /// Installed RAM that the VM never accounts for. Named rather than banked in Free, because it is
-    /// memory that is NOT AVAILABLE, not memory that is idle.
+    /// Installed RAM that the VM never accounts for. Named rather than banked in `free`, because it is
+    /// memory that nothing can be given, not memory that is idle. Stats' "Free" (`available`) does count
+    /// it, which is why the tooltip lists it as a part of that figure.
     ///
     /// This is the bug this file was rewritten for. Free used to be
     /// `installed − (app + wired + compressed) − cached`, so every byte of the carveout landed in it: the
@@ -148,28 +151,26 @@ struct MemoryBuckets: Equatable {
     /// Guarded: a torn read can put the buckets a few pages past `installed`.
     var reserved: UInt64 { installed > total ? installed - total : 0 }
 
-    // Fractions of managed RAM (0…1) for the segmented bar. Free is drawn as the remainder.
+    // Shares of installed RAM (0…1) for the ring's and the bar's segments, so the ring's add up to the
+    // percentage in its middle. What is left of the track is `available`.
     var appFraction: Double        { fraction(app) }
     var wiredFraction: Double      { fraction(wired) }
     var compressedFraction: Double { fraction(compressed) }
-    var cachedFraction: Double     { fraction(cached) }
-    /// Free is a bucket like the others now, so it has a fraction like the others. The bar still draws
-    /// it as the remainder of the track — that is a drawing decision, not an arithmetic one — but the
-    /// five fractions summing to 1 is now something a test can check rather than something the shape
-    /// of the code guaranteed.
-    var freeFraction: Double       { fraction(free) }
 
     // Used share of installed RAM (0…1) and the same figure as a percentage, for the usage ring. Capped
     // because overlapping counts or a torn read can push `used` past `installed`.
-    var usedFraction: Double { installed > 0 ? min(Double(used) / Double(installed), 1) : 0 }
+    var usedFraction: Double { min(fraction(used), 1) }
     var usagePercent: Double { usedFraction * 100 }
 
-    /// A continuous 0…1 proxy for the pressure ring's arc: the share of RAM that can't simply be
-    /// reclaimed on demand (wired + compressed). It grows as real pressure builds, so the arc tracks
-    /// the state — but the colour and word come from MemoryInfo.pressure, the authoritative kernel level.
-    var pressureFraction: Double { fraction(wired + compressed) }
-
     private func fraction(_ v: UInt64) -> Double {
-        total > 0 ? Double(v) / Double(total) : 0
+        installed > 0 ? Double(v) / Double(installed) : 0
     }
+}
+
+/// Stats' "Memory pressure" percentage: 100 − `kern.memorystatus_level`, the kernel's own figure for the
+/// share of memory still to be had. Nil when the sysctl failed or answered outside 0…100, so that the
+/// popover says "n/a" instead of inventing a pressure.
+func memoryPressurePercent(freeLevel: Int?) -> Int? {
+    guard let freeLevel, (0...100).contains(freeLevel) else { return nil }
+    return 100 - freeLevel
 }

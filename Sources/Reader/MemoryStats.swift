@@ -1,6 +1,6 @@
 // MemoryStats.swift — reads live physical-RAM usage from the Mach VM statistics
-// (host_statistics64 + HOST_VM_INFO64) and swap from sysctl vm.swapusage, and maps them onto the
-// same App / Wired / Compressed / Free buckets macOS Activity Monitor shows. No root needed.
+// (host_statistics64 + HOST_VM_INFO64) and swap from sysctl vm.swapusage, and hands them to
+// MemoryBuckets for the App / Wired / Compressed / Free buckets. No root needed.
 //
 // Page counts come back in units of vm_kernel_page_size (16 KiB on Apple Silicon, 4 KiB on Intel —
 // the same size `vm_stat` prints), so that's the multiplier used to turn pages into bytes.
@@ -9,8 +9,9 @@
 // the figure the buckets are measured against. It used to be both, on the reasoning that taking the
 // exact hardware total made the bar's Free remainder precise. That reasoning is backwards, and it is
 // the bug MemoryBuckets was rewritten for: hw.memsize includes a firmware carveout the page counters
-// never report, so making Free the remainder of it made Free precisely wrong by the size of the
-// carveout. Every bucket is now read from the page counts, Free included; see MemoryBuckets.
+// never report, so a "free pages" figure taken as the remainder of it was wrong by the size of the
+// carveout. Every bucket is read from the page counts, the free pages included. The popover's "Free" is
+// a remainder again, but under Stats' definition; see MemoryBuckets.
 
 import Foundation
 
