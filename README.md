@@ -107,10 +107,11 @@ Seven further menu-bar items are optional, each with its own popover:
   `system_profiler` does not report.
 
 The layout of the CPU, GPU, Memory and Network popovers follows [Stats](https://github.com/exelban/stats)
-by Serhiy Mytrovtsiy; the code is StatsBar's own. In each, the button at the top left opens Activity Monitor and
-the one at the top right opens the hub, where Quit is. History is kept only while StatsBar runs. Each
-metric is sampled every second while its popover or the hub is open, more slowly otherwise, and not at
-all while both are closed and its menu-bar item is hidden, so the points are not evenly spaced in time.
+by Serhiy Mytrovtsiy; the code is StatsBar's own. In each of them, and in the Disk popover, the button at the
+top left opens Activity Monitor and the one at the top right opens the hub, where Quit is. History is kept
+only while StatsBar runs. Each metric is sampled every second while its popover or the hub is open, more
+slowly otherwise, and not at all while both are closed and its menu-bar item is hidden, so the points are not
+evenly spaced in time.
 
 **Attached displays** are listed in the StatsBar hub rather than getting an item of their own — they're
 event-driven, so there is nothing to poll: name, the resolution System Settings shows, the panel's real

@@ -287,7 +287,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
                       return ("\(pct)", { symbolPercentMenuBarImage(symbol: "memorychip", percent: pct) })
                   } })
         addMetric(.disk, key: "showDiskItem",
-                  root: DiskDetailView(reader: diskReader),
+                  root: DiskDetailView(reader: diskReader, actions: actions),
                   glyph: { [weak self] in self.map { s in
                       let item = diskMenuBarItem(s.diskReader.info.capacity)
                       return (item.key, item.render)

@@ -8,6 +8,7 @@ import AppKit
 
 struct DiskDetailView: View {
     @ObservedObject var reader: DiskReader
+    let actions: PopoverActions
 
     /// Of the screen the popover is on; a guess until it has a window (see BatteryDetailView).
     @State var screenHeight = BatteryDetailView.initialScreenHeight
@@ -17,18 +18,18 @@ struct DiskDetailView: View {
     static let readColor = Color.blue
     static let writeColor = Color.red
 
-    /// Every row at once is about 900 pt tall, more than a 13-inch screen has, so past the cap the rows
-    /// scroll and the buttons stay in reach. ViewThatFits rather than BatteryDetailView's measuring: this
-    /// popover has one scrolling part and nothing in it expands.
+    /// Every row at once is about 850 pt tall, more than a 13-inch screen has, so past the cap the rows
+    /// scroll and the header's buttons stay in reach. ViewThatFits rather than BatteryDetailView's
+    /// measuring: this popover has one scrolling part and nothing in it expands.
     var body: some View {
-        VStack(spacing: 14) {
+        VStack(spacing: 0) {
+            // Tab 3 is Activity Monitor's Disk.
+            PopoverHeader(title: "Disk", activityMonitorTab: 3, actions: actions)
             ViewThatFits(in: .vertical) {
                 content
                 ScrollView { content.background(OverlayScrollerConfigurator()) }
             }
-            footer
         }
-        .padding(.vertical, 14)
         .frame(width: 300)
         .frame(maxHeight: screenHeight * BatteryDetailView.panelHeightFraction)
         .fixedSize(horizontal: false, vertical: true)
@@ -38,10 +39,6 @@ struct DiskDetailView: View {
 
     private var content: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text("Disk")
-                .font(.system(size: 19.5, weight: .semibold))
-                .frame(maxWidth: .infinity, alignment: .center)
-
             summary
 
             SectionCaption("USAGE HISTORY")
@@ -53,19 +50,8 @@ struct DiskDetailView: View {
             topProcesses
         }
         .padding(.horizontal, 14)
-    }
-
-    private var footer: some View {
-        VStack(spacing: 14) {
-            Divider()
-            HStack {
-                Button("Refresh") { reader.refresh() }
-                Spacer()
-                Button("Quit") { NSApp.terminate(nil) }
-            }
-            .controlSize(.small)
-        }
-        .padding(.horizontal, 14)
+        // Inside the scrolling part: outside it, an empty strip stays under the rows while they scroll.
+        .padding(.bottom, 14)
     }
 
     // MARK: Summary
