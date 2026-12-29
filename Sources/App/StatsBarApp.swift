@@ -327,10 +327,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         refreshLabels()
         labelPoll.schedule(every: 1)
 
-        // A global monitor sees only clicks in OTHER apps / the desktop, never our own popover's
-        // interior or our status buttons — exactly the "clicked away" case that should dismiss.
+        // A global monitor sees clicks sent to OTHER apps, never our own popover's interior. On macOS 27
+        // that includes clicks on our own status item, which another process hosts: dismissing on those
+        // closes the popover just before the button's action, which then finds nothing shown and opens it
+        // again. So they are left to the action. Only left clicks, the only ones it receives.
         outsideClickMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) {
-            [weak self] _ in self?.closeAll()
+            [weak self] event in
+            // A global event has no window, so its locationInWindow is already in screen
+            // coordinates, and unlike NSEvent.mouseLocation it is where the click happened.
+            if event.type == .leftMouseDown,
+               isOnStatusItem(event.locationInWindow,
+                              itemWindow: self?.statusItem.button?.window?.frame) { return }
+            self?.closeAll()
         }
     }
 

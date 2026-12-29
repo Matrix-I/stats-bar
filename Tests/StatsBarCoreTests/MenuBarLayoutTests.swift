@@ -128,3 +128,44 @@ struct MenuBarLayoutTests {
         #expect(clickLayout.segmentID(atX: 70, cursor: cursor, buttonDisplay: nil) == "gpu")
     }
 }
+
+/// The outside-click monitor must leave clicks on our own status item to the button's action.
+/// When it did not, it closed the open popover and the action, finding nothing shown, opened it
+/// again, so a second click on a segment never closed it.
+@Suite("MenuBarStatusItemHit")
+struct MenuBarStatusItemHitTests {
+    /// The item's window as measured on macOS 27.3.1: a 30 pt menu bar on a 1920x1080 display. The
+    /// button inside it is 22 pt high and 8 pt narrower on each side, yet its action fires across
+    /// the whole window width and up to the top of the display.
+    private let window = CGRect(x: 1103, y: 1050, width: 417, height: 30)
+
+    @Test("Clicks on the item are on it, above and beside the button too", arguments: [
+        CGPoint(x: 1300, y: 1065),    // middle
+        CGPoint(x: 1300, y: 1080),    // cursor pushed to the top of the display: y == maxY
+        CGPoint(x: 1300, y: 1078),    // above the button
+        CGPoint(x: 1300, y: 1052),    // below the button, still in the bar
+        CGPoint(x: 1103, y: 1071),    // left edge
+        CGPoint(x: 1106, y: 1071),    // left of the button
+        CGPoint(x: 1519.5, y: 1071),  // right edge
+    ])
+    func onItem(click: CGPoint) {
+        #expect(isOnStatusItem(click, itemWindow: window))
+    }
+
+    @Test("Clicks elsewhere are not, so they still dismiss", arguments: [
+        CGPoint(x: 1102, y: 1071),    // beside it, left
+        CGPoint(x: 1520, y: 1071),    // beside it, right
+        CGPoint(x: 1300, y: 1050),    // first row below the bar
+        CGPoint(x: 1300, y: 500),     // desktop
+        CGPoint(x: 3220, y: 1071),    // the same spot on a display to the right
+        CGPoint(x: 1300, y: 2151),    // the same spot on a display above
+    ])
+    func offItem(click: CGPoint) {
+        #expect(!isOnStatusItem(click, itemWindow: window))
+    }
+
+    @Test("With no button window every click dismisses")
+    func noWindow() {
+        #expect(!isOnStatusItem(CGPoint(x: 1300, y: 1065), itemWindow: nil))
+    }
+}

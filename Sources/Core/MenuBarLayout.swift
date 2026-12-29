@@ -60,6 +60,20 @@ struct MenuBarLayout<ID: Hashable>: Equatable {
     }
 }
 
+/// Whether a click lands on our own status item, where the button's action handles it and the
+/// outside-click monitor must not. `click` and `itemWindow`, the frame of the status button's window,
+/// are in screen coordinates.
+///
+/// The window rather than the button: the action fires for the window's side padding and for the bar
+/// above the button too, so testing the button would leave strips that close and at once reopen.
+/// NSMouseInRect for the reason given in `segmentID(atX:cursor:buttonDisplay:)`. With no window there
+/// is nothing to be on, and the click dismisses. The item's copy on another display is outside this
+/// frame, so a click there counts as elsewhere.
+func isOnStatusItem(_ click: CGPoint, itemWindow: CGRect?) -> Bool {
+    guard let itemWindow else { return false }
+    return NSMouseInRect(click, itemWindow, false)
+}
+
 /// Computes contiguous horizontal frames for all visible metric segments followed by the rightmost
 /// `main` segment. Negative widths or padding are clamped to zero so a malformed glyph cannot
 /// overlap a neighbour or push a metric past `main`.
