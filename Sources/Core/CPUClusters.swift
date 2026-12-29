@@ -74,13 +74,40 @@ struct CPUClusters: Equatable {
 
     private var isSplit: Bool { [efficiency, performance, superCores].filter { $0 > 0 }.count > 1 }
 
-    /// The tier of the core at `index` in host_processor_info order: efficiency first, then
-    /// performance, then super. nil when there is only one cluster or none to tell apart.
+    /// The tiers from the lowest host_processor_info index upwards: the one place that order is stated.
+    ///
+    /// It is not the speed order. On an Apple M6 (6 efficiency, 4 performance, 2 super) the device
+    /// tree's logical-cpu-id and cluster-type put the Super cores on CPUs 6-7, between efficiency and
+    /// performance, and a single busy thread runs mostly on those two. Chips with two tiers keep
+    /// efficiency, performance, super. For Super with Performance and no efficiency cores that puts
+    /// Performance first, which is an unverified assumption: no such chip has been read.
+    private var indexOrder: [Tier] {
+        efficiency > 0 && performance > 0 && superCores > 0
+            ? [.efficiency, .superCore, .performance]
+            : [.efficiency, .performance, .superCore]
+    }
+
+    private func count(of tier: Tier) -> Int {
+        switch tier {
+        case .efficiency:  return efficiency
+        case .performance: return performance
+        case .superCore:   return superCores
+        }
+    }
+
+    /// The host_processor_info indices the cores of `tier` occupy, empty when the chip has none. The
+    /// range comes from sysctl's counts, so it may run past the cores actually enumerated.
+    func coreIndices(of tier: Tier) -> Range<Int> {
+        let start = indexOrder.prefix { $0 != tier }.reduce(0) { $0 + count(of: $1) }
+        return start..<(start + count(of: tier))
+    }
+
+    /// The tier of the core at `index` in host_processor_info order. nil when there is only one cluster
+    /// or none to tell apart. A core beyond the counts goes to the last tier present.
     func tier(ofCore index: Int) -> Tier? {
         guard isSplit else { return nil }
-        if index < efficiency { return .efficiency }
-        if superCores > 0, index >= efficiency + performance { return .superCore }
-        return .performance
+        return indexOrder.first { coreIndices(of: $0).contains(index) }
+            ?? indexOrder.last { count(of: $0) > 0 }
     }
 
     /// The core split as shown after the chip's name, e.g. "2E/8P" or "2S/4P/6E".

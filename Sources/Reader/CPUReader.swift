@@ -5,11 +5,11 @@
 //   • The AppleSMC CPU-die temperature sensors (discovered once at startup — see SMC.allKeyNames).
 //   • sysctl — the fixed core topology (how many efficiency vs performance cores) and boot time.
 //
-// Efficiency vs performance split: on Apple Silicon host_processor_info enumerates the efficiency
-// cores at the LOW indices (0 ..< eCoreCount) and the performance cores after them — verified on
-// this M1 Pro by pinning QoS-.background spinners (which the scheduler confines to efficiency
-// cores) and watching exactly cores 0–1 peg. The counts per cluster are sysctl's
-// hw.perflevelN.logicalcpu.
+// Cluster split: on Apple Silicon host_processor_info enumerates the cores grouped by tier, the
+// efficiency cores at the LOW indices — verified on an M1 Pro by pinning QoS-.background spinners
+// (which the scheduler confines to efficiency cores) and watching exactly cores 0–1 peg. What follows
+// them is not simply "faster, later": CPUClusters (Sources/Core) holds the order. The counts per
+// cluster are sysctl's hw.perflevelN.logicalcpu.
 //
 // Like the other readers, work is gated on this reader's own popover being open where it costs
 // something: the SMC temperature read, the `ps` spawn and the frequency sample are skipped otherwise
