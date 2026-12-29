@@ -4,7 +4,7 @@
 // can never be hidden — the place you go to turn the others back on.
 //
 // Three sections:
-//   • Overview      — one tappable row per metric (Battery / CPU / GPU / RAM / Network / Bluetooth);
+//   • Overview      — one tappable row per metric (Battery / CPU / GPU / RAM / Disk / Network / Bluetooth);
 //                     a tap
 //                     closes this popover and opens that metric's own detail popover (openDetail).
 //   • Menu bar items — a switch per metric, backed by "show<Item>Item" UserDefaults keys that
@@ -20,13 +20,14 @@ import AppKit
 
 /// The metrics the overview can open. AppDelegate maps each to its popover + anchor button, and
 /// iterates `allCases` (declaration order = menu-bar order) to build and refresh the items.
-enum StatMetric: CaseIterable { case battery, cpu, gpu, memory, network, bluetooth }
+enum StatMetric: CaseIterable { case battery, cpu, gpu, memory, disk, network, bluetooth }
 
 struct ControlCenterView: View {
     @ObservedObject var battery: BatteryReader
     @ObservedObject var cpu: CPUReader
     @ObservedObject var gpu: GPUReader
     @ObservedObject var memory: MemoryReader
+    @ObservedObject var disk: DiskReader
     @ObservedObject var network: NetworkReader
     @ObservedObject var bluetooth: BluetoothReader
     /// Not a metric: event-driven, no polling, and no menu-bar item of its own — see DisplaySection.
@@ -57,6 +58,7 @@ struct ControlCenterView: View {
     @AppStorage("showCPUItem")       private var showCPU = true
     @AppStorage("showGPUItem")       private var showGPU = true
     @AppStorage("showMemoryItem")    private var showMemory = true
+    @AppStorage("showDiskItem")      private var showDisk = true
     @AppStorage("showNetworkItem")   private var showNetwork = true
     @AppStorage("showBluetoothItem") private var showBluetooth = true
 
@@ -144,7 +146,7 @@ struct ControlCenterView: View {
 
     /// The Bluetooth overview glyph is a fixed, state-independent rune (SF Symbols ships none), so
     /// bake the template NSImage once instead of re-allocating it on every `overview` re-evaluation —
-    /// which happens several times per second while the popover is open, as all five observed readers
+    /// which happens several times per second while the popover is open, as all seven observed readers
     /// publish at ~1 Hz.
     private static let bluetoothGlyph = bluetoothMenuBarImage()
 
@@ -179,6 +181,12 @@ struct ControlCenterView: View {
                         label: "RAM", value: "\(pct(memory.info.usagePercent))%",
                         valueColor: usageTint(memory.info.usagePercent)) { openDetail(.memory) }
 
+            OverviewRow(icon: .symbol(diskMenuBarSymbol, .secondary),
+                        label: "Disk", value: disk.info.capacity.map { "\(pct($0.usagePercent))%" } ?? "…",
+                        valueColor: disk.info.capacity.map { usageTint($0.usagePercent) } ?? .secondary) {
+                openDetail(.disk)
+            }
+
             OverviewRow(icon: .symbol("arrow.up.arrow.down", .secondary),
                         label: "Network", value: networkValue,
                         valueColor: .primary) { openDetail(.network) }
@@ -197,6 +205,7 @@ struct ControlCenterView: View {
             switchRow("CPU", isOn: $showCPU)
             switchRow("GPU", isOn: $showGPU)
             switchRow("RAM", isOn: $showMemory)
+            switchRow("Disk", isOn: $showDisk)
             switchRow("Network", isOn: $showNetwork)
             switchRow("Bluetooth", isOn: $showBluetooth)
         }
@@ -293,7 +302,7 @@ struct ControlCenterView: View {
     /// The overview readers seen through their shared control surface, so Refresh and the
     /// hub-open forwarding below drive them in one loop instead of naming each by hand. (Reading
     /// each reader's typed `.info` still goes through the @ObservedObject properties above.)
-    private var readers: [any MetricReader] { [battery, cpu, gpu, memory, network, bluetooth] }
+    private var readers: [any MetricReader] { [battery, cpu, gpu, memory, disk, network, bluetooth] }
 
     /// DisplayReader isn't a MetricReader (no cadence to manage, nothing to gate on panel visibility),
     /// but Refresh should still re-read it — a display woken from sleep can change mode without

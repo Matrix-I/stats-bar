@@ -192,22 +192,33 @@ struct ProcessIcon: View {
 }
 
 /// One row of a TOP PROCESSES table: the app icon, the (truncating) process name, and a
-/// right-aligned value — a CPU % on the CPU tab, a memory size on the RAM tab. Right-clicking a row
+/// right-aligned value — a CPU % on the CPU tab, a memory size on the RAM tab. The Disk tab has two,
+/// read and write, in columns of a fixed width so they line up. Right-clicking a row
 /// that belongs to a GUI app offers to quit it, which is usually what you came to the list to do.
 struct ProcessRow: View {
     let pid: Int
     let icon: NSImage?
     let name: String
     let value: String
+    var leadingValue: String? = nil
 
     static let iconSize: CGFloat = 16
+    /// Fits "999.9 MB/s" and "999 bytes/s" at the row's size.
+    static let valueColumnWidth: CGFloat = 70
 
     var body: some View {
         HStack(spacing: 8) {
             ProcessIcon(icon: icon).frame(width: Self.iconSize, height: Self.iconSize)
             Text(name).lineLimit(1).truncationMode(.tail)
             Spacer(minLength: 8)
-            Text(value).fontWeight(.medium).monospacedDigit()
+            if let leadingValue {
+                // Only the Disk table has two columns. Sighted readers have its coloured header; VoiceOver
+                // would otherwise hear two rates and no way to tell them apart.
+                column(leadingValue).accessibilityLabel("Read").accessibilityValue(leadingValue)
+                column(value).accessibilityLabel("Write").accessibilityValue(value)
+            } else {
+                Text(value).fontWeight(.medium).monospacedDigit()
+            }
         }
         .font(.system(size: 12))
         .contextMenu {
@@ -220,6 +231,11 @@ struct ProcessRow: View {
                 Button("Quit \(name)") { app.terminate() }
             }
         }
+    }
+
+    private func column(_ text: String) -> some View {
+        Text(text).fontWeight(.medium).monospacedDigit().lineLimit(1).minimumScaleFactor(0.8)
+            .frame(width: Self.valueColumnWidth, alignment: .trailing)
     }
 }
 

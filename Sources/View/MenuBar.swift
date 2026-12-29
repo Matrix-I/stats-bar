@@ -167,7 +167,8 @@ func networkMenuBarImage(up: Double, down: Double) -> NSImage {
 
 /// A menu-bar glyph made of an SF Symbol followed by a live percentage, baked into a single
 /// **template** image (so the system tints it white-on-dark / black-on-light like the battery glyph).
-/// Shared by the CPU (`cpu`) and RAM (`memorychip`) items. The number sits in a field kept as wide as
+/// Shared by the CPU (`cpu`), GPU, RAM (`memorychip`) and Disk (`internaldrive`) items. The number
+/// sits in a field kept as wide as
 /// "100%" and is right-aligned in it, so the item's width does not change at 9% → 10% → 100% (it used
 /// to step 34.8 → 41.8 → 48.8 pt). That is not cosmetic: this item is a popover anchor, and NSPopover
 /// follows the button it was shown from — see networkMenuBarImage for the measurement. The colour set
@@ -209,6 +210,27 @@ func symbolPercentMenuBarImage(symbol: String, percent: Int) -> NSImage {
 /// resolve, unlike the "cpu" and "memorychip" the neighbouring items use — so the stacked-layers
 /// glyph stands in for it.
 let gpuMenuBarSymbol = "square.stack.3d.up.fill"
+
+/// The Disk item's SF Symbol, shared the same way.
+let diskMenuBarSymbol = "internaldrive"
+
+/// What the Disk item shows: its cache key, its VoiceOver label and its image. With no capacity, which is
+/// the moment before the first read or a read that keeps failing, it is the symbol alone, because "0%"
+/// would be a claim about the disk. One function, so that the image and the label cannot disagree.
+@MainActor
+func diskMenuBarItem(_ capacity: DiskCapacity?) -> (key: String, label: String, render: () -> NSImage) {
+    guard let capacity else { return ("none", "Disk", diskMenuBarPlaceholder) }
+    let pct = roundedInt(capacity.usagePercent)
+    return ("\(pct)", "Disk \(pct)%", { symbolPercentMenuBarImage(symbol: diskMenuBarSymbol, percent: pct) })
+}
+
+private func diskMenuBarPlaceholder() -> NSImage {
+    let image = NSImage(systemSymbolName: diskMenuBarSymbol, accessibilityDescription: nil) ?? NSImage()
+    let height: CGFloat = 12   // the symbol's height in symbolPercentMenuBarImage
+    image.size = NSSize(width: height * image.size.width / max(image.size.height, 1), height: height)
+    image.isTemplate = true
+    return image
+}
 
 /// Bluetooth menu-bar glyph: the Bluetooth rune drawn as a resolution-independent **template**
 /// NSImage (so the system tints it white-on-dark / black-on-light like the battery and CPU glyphs).
