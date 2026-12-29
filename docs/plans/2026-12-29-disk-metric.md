@@ -7,7 +7,7 @@
 **Tech Stack:** Swift, SwiftUI and AppKit, IOKit, swift-testing through `./run_tests.sh`.
 **Branch:** `feature/disk-metrics`, from `origin/main` at a00d5f3.
 
-**Plan review:** pending re-review: Task 4 check program, Task 5 render program, `diskMenuBarItem` and its use in Task 6. Round 1: 4 Important, fixed. Round 2: 2 Important, both in checks (hidden reader freed too early; menu-bar item without a reading unchecked), fixed and mutation-checked, not re-reviewed; rejected: none
+**Plan review:** Approved, round 3 (round 1: 4 Important, round 2: 2 Important, all fixed); rejected: none
 
 ## Confirmed Requirements
 
@@ -1127,7 +1127,7 @@ final class DiskReader: ObservableObject {
 - Modify `Sources/View/Components.swift:194-224` (`ProcessRow`)
 - Modify `Sources/View/MenuBar.swift` (`diskMenuBarSymbol`, `diskMenuBarItem(_:)`)
 
-**Interfaces:** Consumes `DiskReader`, `DiskInfo` (Task 4), `RingGauge`, `SectionCaption`, `InfoRow`, `WindowVisibilityReporter`. Produces `DiskDetailView(reader: DiskReader)`; `ProcessRow.leadingValue: String? = nil`, `ProcessRow.valueColumnWidth`.
+**Interfaces:** Consumes `DiskReader`, `DiskInfo` (Task 4), `RingGauge`, `SectionCaption`, `InfoRow`, `WindowVisibilityReporter`. Produces `DiskDetailView(reader: DiskReader)`; `ProcessRow.leadingValue: String? = nil`, `ProcessRow.valueColumnWidth`; `diskMenuBarSymbol`, `diskMenuBarItem(_:)`.
 
 - [ ] `mkdir -p "$SCRATCH/render"`, then write the failing render check as `$SCRATCH/render/main.swift`:
 
