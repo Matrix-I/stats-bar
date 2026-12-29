@@ -139,6 +139,14 @@ struct ProcessNetworkRates {
         return rates
     }
 
+    /// Forget everything after a sweep that could not be taken. An empty sample list is not a substitute:
+    /// `update` would read it as a measurement in which nothing moved, so the view would call an unread
+    /// machine idle, and would make the empty list the baseline, so the next good sweep would say the
+    /// same again. A baseline from before the failure goes too, so no rate is measured across it.
+    mutating func sweepFailed() {
+        self = ProcessNetworkRates()
+    }
+
     /// Highest combined rate first, with the pid breaking ties so the order is total rather than
     /// merely sorted — two idle-but-equal rows must not swap places between ticks and make the table
     /// flicker, and a test cannot pin an order that depends on the input's arrangement.

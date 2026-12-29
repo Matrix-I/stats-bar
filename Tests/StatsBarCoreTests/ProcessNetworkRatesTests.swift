@@ -310,4 +310,33 @@ struct ProcessNetworkRatesTests {
         rates.update(with: [sample(1, in: 200, out: 0)], atNanoseconds: late)   // gap: clears and re-primes
         #expect(rates.isPrimedAwaitingMeasurement(atNanoseconds: late + second / 2))
     }
+
+    // MARK: A sweep that could not be taken
+
+    @Test("a failed sweep forgets the measurement, so an unread disk cannot pass for a quiet one")
+    func failedSweepForgetsTheMeasurement() {
+        // Feeding update() an empty list instead would leave hasMeasured true over an empty table, which
+        // the popover words as "nothing is using it", and would make that empty list the baseline, so the
+        // next good sweep would report every process as new and claim the same thing again.
+        var rates = ProcessNetworkRates()
+        rates.update(with: [sample(1, in: 0, out: 0)], atNanoseconds: second)
+        rates.update(with: [sample(1, in: 1_000, out: 0)], atNanoseconds: 2 * second)
+        #expect(rates.hasMeasured)
+        #expect(rates.rates.count == 1)
+
+        rates.sweepFailed()
+        #expect(rates.rates.isEmpty)
+        #expect(!rates.hasMeasured)
+        #expect(rates.needsBaseline(atNanoseconds: 3 * second))
+
+        // The next good sweep only primes.
+        let primed = rates.update(with: [sample(1, in: 5_000, out: 0)], atNanoseconds: 4 * second)
+        #expect(primed.isEmpty)
+        #expect(!rates.hasMeasured)
+        // And the one after measures between the two good sweeps: 2000 bytes over one second, not the
+        // 6000 since the last sweep before the failure.
+        let next = rates.update(with: [sample(1, in: 7_000, out: 0)], atNanoseconds: 5 * second)
+        #expect(next.first?.bytesInPerSec == 2_000)
+        #expect(rates.hasMeasured)
+    }
 }
