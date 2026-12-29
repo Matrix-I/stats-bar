@@ -3,6 +3,7 @@
 // registry entries and the IOReport "Energy Model" group.
 
 import Foundation
+import AppKit
 
 /// One accelerator, as the IOKit registry describes it.
 struct GPUDevice: Identifiable, Equatable {
@@ -20,6 +21,16 @@ struct GPUDevice: Identifiable, Equatable {
     var temperatureC: Double? = nil
 }
 
+/// One row of the GPU popover's TOP PROCESSES table.
+struct GPUProcess: Identifiable {
+    let pid: Int
+    let name: String
+    /// Share of the GPU over the last second or so, 0…100.
+    let percent: Double
+    let icon: NSImage?
+    var id: Int { pid }
+}
+
 struct GPUInfo {
     /// In registry-enumeration order. Empty when no accelerator could be read at all, which is the
     /// case the panel reports rather than papering over with zeroes.
@@ -32,14 +43,30 @@ struct GPUInfo {
 
     /// Recent `deviceUtilization` readings for the primary GPU, oldest first. See UsageHistory for
     /// why the window is counted in samples rather than seconds.
-    var history = UsageHistory(capacity: GPUInfo.historyCapacity)
+    var history = UsageHistory(capacity: UsageHistory.standardCapacity)
 
-    static let historyCapacity = 60
+    /// Recent `inUseMemory` readings for the same GPU, in bytes.
+    var memoryHistory = UsageHistory(capacity: UsageHistory.standardCapacity)
 
-    /// The GPU the rings, the history chart and the menu-bar glyph describe. Registry order rather
+    /// Frames all displays together took in over the last second. nil while the popover is closed and
+    /// for its first second. `hasFrameCounter` says whether this Mac has data for it at all: it becomes
+    /// true once the counter has moved for the first time since launch, and stays true. The popover reads
+    /// "n/a" without a figure.
+    var framesPerSecond: Double? = nil
+    var hasFrameCounter = false
+
+    /// An estimate, see GPUActivity. nil on a chip that publishes no Neural Engine energy channel, which
+    /// the popover still prints as 0 % on Apple silicon (GPUSection).
+    var neuralEnginePercent: Double? = nil
+
+    /// Popover-only. nil until two sweeps have been compared; empty on a driver that keeps no
+    /// per-process time (every non-Apple one).
+    var topProcesses: [GPUProcess]? = nil
+
+    /// The GPU the ring, the history charts and the menu-bar glyph describe. Registry order rather
     /// than a "which one is active" judgement: on Apple Silicon there is exactly one accelerator, and
     /// on the dual-GPU Intel machines where the question is real, nothing in the registry answers it
-    /// — so the others are listed in DETAILS instead of one being silently picked as the truth.
+    /// — so the others are listed in the ring's tooltip instead of one being silently picked as the truth.
     var primary: GPUDevice? { devices.first }
 
     /// The figure on the menu-bar glyph. 0 rather than nil when there is no reading, matching

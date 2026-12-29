@@ -52,8 +52,8 @@ struct GPUStatistics: Equatable {
     /// The isFinite guard is not defensive boilerplate. These arrive as NSNumber from a kernel
     /// dictionary, so a NaN is representable, and a NaN reaches SwiftUI's `trim(from:to:)` as a ring
     /// that renders as CoreGraphics errors rather than as anything visible — a failure that looks
-    /// like a layout bug and sends you looking in the wrong file. Rejecting it here means the panel
-    /// hides the ring, which at least says "no reading".
+    /// like a layout bug and sends you looking in the wrong file. Rejecting it here means the ring
+    /// shows a dash and the usage history is left out, which at least says "no reading".
     ///
     /// Out-of-range values are clamped rather than rejected, which is the opposite call and
     /// deliberate: 100.0000001 from a float conversion is a real reading and dropping it would blank
