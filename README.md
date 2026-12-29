@@ -67,7 +67,7 @@ other items, and Launch at login. It can't be hidden, because it's where you tur
 at login also works the long way round: **System Settings → General → Login Items**. If you switch it on
 and macOS wants your approval, the hub says so and links to that page.)
 
-Six further menu-bar items are optional, each with its own popover:
+Seven further menu-bar items are optional, each with its own popover:
 
 - **Battery** — charge, macOS's own Maximum Capacity, cycle count against the pack's rated life,
   temperature, voltage, live charge/discharge power off the SMC power rails, and time remaining. Live fan
@@ -82,6 +82,11 @@ Six further menu-bar items are optional, each with its own popover:
   device while leaving both pipeline stages at zero, so together they say whether the load is graphics
   or compute. No ANE utilisation and no FPS — neither exists to read (see `Sources/View/GPUSection.swift`).
 - **Memory** — App / Wired / Compressed / Cached Files / Free, with the same per-process list.
+- **Disk** — the startup disk: free space as Finder counts it, live read and write rates over a history
+  chart, bytes moved since startup, file system and connection, and the processes behind the traffic. An
+  NVMe drive adds its SMART record: temperature, remaining endurance, lifetime totals, power cycles and
+  hours, spare blocks and any critical warning. macOS reports disk use only for your own processes, so a
+  system daemon such as Spotlight's indexer does not appear there.
 - **Network** — interface, addresses, DNS resolvers, Wi-Fi name and signal, public IP with country flag,
   live throughput and session totals.
 - **Bluetooth** — connected accessories and their battery levels, including BLE devices that

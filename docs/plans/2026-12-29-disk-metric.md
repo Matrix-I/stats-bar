@@ -7,7 +7,7 @@
 **Tech Stack:** Swift, SwiftUI and AppKit, IOKit, swift-testing through `./run_tests.sh`.
 **Branch:** `feature/disk-metrics`, from `origin/main` at a00d5f3.
 
-**Plan review:** Approved, round 3 (round 1: 4 Important, round 2: 2 Important, all fixed); rejected: none
+**Plan review:** Approved, round 3 (round 1: 4 Important, round 2: 2 Important, all fixed); rejected: none. Task 8, added during execution: one round, 3 Important, all fixed, the fixes not reviewed again
 
 ## Confirmed Requirements
 
@@ -15,12 +15,14 @@
 - The menu-bar item is on by default, like every other metric, so existing users see it after updating.
 - Startup disk only. External disks are not listed.
 - Totals show both figures: since startup, which is what Stats shows, and over the SSD's life, from SMART.
+- DETAILS and SMART are two sections with every field Stats shows in them (Task 8, added during execution).
 
 ## Decision Log
 
 | Decision | Where recorded |
 |---|---|
 | Item on by default; startup disk only; both totals (user, 2026-12-29) | not posted: the project has no ticket system. PR line: "Disk is on by default, covers the startup disk only, and shows totals both since startup and over the SSD's life." |
+| DETAILS and SMART split, with all of Stats' fields (user, 2026-12-29, during execution) | not posted: as above. PR line: "The popover carries the Details and SMART rows of Stats 3.1.6." |
 
 ## Measured before planning
 
@@ -46,8 +48,10 @@ Invariant: every figure in the Disk popover, the hub row and the menu bar descri
 |---|---|
 | Capacity, counters, rates, health log | in (Tasks 1–4) |
 | A mounted `.dmg` with its own block-storage driver | in (Task 4): the disk is found from `/`; checked with an image mounted |
-| Drive without an NVMe health log | in (Tasks 4, 5): the four SMART rows are left out; rendered in Task 5 |
-| Popover, menu-bar glyph, hub row, hub switch, hub Refresh | in (Tasks 5–7) |
+| Drive without an NVMe health log | in (Tasks 4, 5, 8): the SMART section, Temperature and Health are left out; rendered in Task 8 |
+| ATA SMART, for a SATA startup disk | out (follow-up): Stats reads it only behind a setting that is off by default |
+| Popover, menu-bar glyph, hub row, hub switch, hub Refresh | in (Tasks 5–8) |
+| Popover taller than the screen (903 pt with every row) | in (Task 8): the rows scroll past 90% of the screen height, the buttons stay |
 | Any figure before its first read or after a failed one | in (Tasks 2, 4, 5, 6): "…" in the popover and the hub, the drive symbol alone in the menu bar |
 | External and network disks | out (user excluded) |
 | Fusion Drive | out (follow-up: the walk follows one of its two drives; outside requested scope) |
@@ -61,7 +65,9 @@ Invariant: every figure in the Disk popover, the hub row and the menu bar descri
 | `ProcessRow` gains `leadingValue: String? = nil` | `MemorySection.swift:184`, `CPUSection.swift:327`, `NetworkSection.swift:219` | same view: with nil the old `Text` is drawn | unchanged (Task 7 looks at one of them) |
 | `StatMetric` gains `.disk` | `StatsBarApp.swift` `allCases` loops and two switches | one more item, between Memory and Network | intended (Tasks 6, 7) |
 | `ControlCenterView` gains a `disk` argument | `StatsBarApp.swift:234`, its only caller | must pass the reader | intended (Task 6; does not compile without it) |
-| `ProcessNetworkRates`, `ProcessNetworkSample`, `UsageHistory` | reused, not changed | — | unchanged |
+| `ProcessNetworkSample`, `UsageHistory` | reused, not changed | — | unchanged |
+| `ProcessNetworkRates` gains `sweepFailed()` (deviation, from the whole-branch review: a failed process sweep read as an idle disk) | only `DiskReader` calls it | — | unchanged for the Network popover |
+| `BatteryDetailView.initialScreenHeight`, `panelHeightFraction` lose `private` (Task 8) | the Battery popover, and now the Disk popover | same values | unchanged |
 
 ## Existing Data & States
 
@@ -75,6 +81,8 @@ Invariant: every figure in the Disk popover, the hub row and the menu bar descri
 | Volume that reports 0 for the important-usage key | falls back to the plain free figure | Task 1, `fallsBackToAvailable` |
 | SSD past its rated endurance | health 0%, not negative | Task 3, `pastRating` |
 | Read reports success with an empty page | no reading, not "100% healthy" | Task 3, `unusablePages` |
+| Drive with several warnings at once, or one the specification does not name | one line each, in red; "Unknown warning" | Task 8, `criticalWarnings` and the `alert` render |
+| Spare exactly at the drive's threshold | not low; Apple's drives report a threshold of 99 with 100 left | Task 8, `lowSpare` |
 
 ## Global Constraints
 
@@ -93,6 +101,9 @@ Invariant: every figure in the Disk popover, the hub row and the menu bar descri
 - `ProcessNetworkRates` is reused for the table; renaming it to something neutral is a separate refactor.
 - A new `DiskActivity` instead of `ThroughputTracker` — the chart needs to know which ticks measured something; its header says so.
 - Health is 100 minus the drive's percentage used, which is how Stats' 100% reads here.
+- DETAILS and SMART follow the rows and order of Stats 3.1.6's `popup.swift`, always open rather than behind its expand button. Its two "Total read" / "Total written" pairs keep this plan's names, "since startup" and "Lifetime", so that they can be told apart. Where Stats shows "Unavailable", the row is left out, and SMART goes with its heading.
+- Power cycles and hours are plain integers, as in Stats.
+- Deviations after the whole-branch review (the user's decision, 2026-12-29): the process table always keeps the height of five rows, so the popover does not jump or lose its scroll position; a second sweep 0.3 s after a priming one fills the table sooner, as in the Network popover; the two rate columns have spoken labels.
 - Up to five rows. Capacity is read about every 10 s, health about every 5 s, processes every second; the last two only while the popover is open.
 - `NVMeSMARTLibExternal.h` is not in the IOKit module, so the one function needed is called through its table offset; a bridging header would change the build for every file.
 
@@ -116,7 +127,7 @@ Nothing is persisted except the `showDiskItem` preference, which an older versio
 
 **Interfaces:** Consumes `roundedInt(_:)` (Formatting.swift). Produces `DiskCapacity.init?(total: Int64?, available: Int64?, importantUsage: Int64?)`, `total`, `free`, `used: UInt64`, `usedFraction`, `usagePercent: Double`.
 
-- [ ] Write the failing test. `Tests/StatsBarCoreTests/DiskCapacityTests.swift` (new file, complete):
+- [x] Write the failing test. `Tests/StatsBarCoreTests/DiskCapacityTests.swift` (new file, complete):
 
 ```swift
 // DiskCapacityTests.swift — pins which "free" figure is used and what happens when one is missing.
@@ -168,8 +179,8 @@ struct DiskCapacityTests {
 }
 ```
 
-- [ ] Run `./run_tests.sh --filter 'Disk capacity|DiskCapacity'`. Expect FAIL: the test target does not compile, `cannot find 'DiskCapacity' in scope`.
-- [ ] Write the implementation. `Sources/Core/DiskCapacity.swift` (new file, complete):
+- [x] Run `./run_tests.sh --filter 'Disk capacity|DiskCapacity'`. Expect FAIL: the test target does not compile, `cannot find 'DiskCapacity' in scope`.
+- [x] Write the implementation. `Sources/Core/DiskCapacity.swift` (new file, complete):
 
 ```swift
 // DiskCapacity.swift — how full the startup disk is, from the volume figures macOS hands out.
@@ -207,8 +218,8 @@ struct DiskCapacity: Equatable {
 }
 ```
 
-- [ ] Run `./run_tests.sh --filter 'Disk capacity|DiskCapacity'`. Expect PASS.
-- [ ] Ready to commit: `Sources/Core/DiskCapacity.swift`, `Tests/StatsBarCoreTests/DiskCapacityTests.swift` — "feat(disk): work out how full the startup disk is"
+- [x] Run `./run_tests.sh --filter 'Disk capacity|DiskCapacity'`. Expect PASS.
+- [x] Ready to commit: `Sources/Core/DiskCapacity.swift`, `Tests/StatsBarCoreTests/DiskCapacityTests.swift` — "feat(disk): work out how full the startup disk is"
 
 ### Task 2: Disk counters, rates and history
 
@@ -222,7 +233,7 @@ struct DiskCapacity: Equatable {
 
 **Interfaces:** Consumes `UsageHistory`, `fmtRate(_:)`. Produces `DiskCounters.init?(statistics: [String: Any])`, `bytesRead`, `bytesWritten: UInt64`; `DiskActivity.update(with: DiskCounters?, atNanoseconds: UInt64)`, `readRate`, `writeRate: Double?`, `readAxis`, `writeAxis: Double`, `readHistory`, `writeHistory: UsageHistory`, `spokenSummary: String`.
 
-- [ ] Write the failing test. `Tests/StatsBarCoreTests/DiskCountersTests.swift` (new file, complete):
+- [x] Write the failing test. `Tests/StatsBarCoreTests/DiskCountersTests.swift` (new file, complete):
 
 ```swift
 // DiskCountersTests.swift — pins the driver keys the disk totals are read from.
@@ -378,8 +389,8 @@ struct DiskActivityTests {
 }
 ```
 
-- [ ] Run `./run_tests.sh --filter 'DiskCounters|DiskActivity'`. Expect FAIL: the test target does not compile, `cannot find 'DiskCounters' in scope`.
-- [ ] Write the implementation. `Sources/Core/DiskCounters.swift` (new file, complete):
+- [x] Run `./run_tests.sh --filter 'DiskCounters|DiskActivity'`. Expect FAIL: the test target does not compile, `cannot find 'DiskCounters' in scope`.
+- [x] Write the implementation. `Sources/Core/DiskCounters.swift` (new file, complete):
 
 ```swift
 // DiskCounters.swift — the block-storage driver's "Statistics" dictionary turned into a value type.
@@ -509,8 +520,8 @@ struct DiskActivity: Equatable {
 }
 ```
 
-- [ ] Run `./run_tests.sh --filter 'DiskCounters|DiskActivity'`. Expect PASS.
-- [ ] Ready to commit: `Sources/Core/DiskCounters.swift`, `Sources/Core/DiskActivity.swift`, `Tests/StatsBarCoreTests/DiskCountersTests.swift`, `Tests/StatsBarCoreTests/DiskActivityTests.swift` — "feat(disk): turn the driver's counters into rates and a history"
+- [x] Run `./run_tests.sh --filter 'DiskCounters|DiskActivity'`. Expect PASS.
+- [x] Ready to commit: `Sources/Core/DiskCounters.swift`, `Sources/Core/DiskActivity.swift`, `Tests/StatsBarCoreTests/DiskCountersTests.swift`, `Tests/StatsBarCoreTests/DiskActivityTests.swift` — "feat(disk): turn the driver's counters into rates and a history"
 
 ### Task 3: NVMe health log
 
@@ -522,7 +533,7 @@ struct DiskActivity: Equatable {
 
 **Interfaces:** Produces `NVMeHealthLog.init?(_ bytes: [UInt8])`, `byteCount = 512`, `temperatureC: Double?`, `percentageUsed`, `healthPercent: Int`, `lifetimeBytesRead`, `lifetimeBytesWritten: UInt64`.
 
-- [ ] Write the failing test. `Tests/StatsBarCoreTests/NVMeHealthLogTests.swift` (new file, complete):
+- [x] Write the failing test. `Tests/StatsBarCoreTests/NVMeHealthLogTests.swift` (new file, complete):
 
 ```swift
 // NVMeHealthLogTests.swift — pins the byte offsets of the SSD health log. A wrong one still prints a
@@ -590,8 +601,8 @@ struct NVMeHealthLogTests {
 }
 ```
 
-- [ ] Run `./run_tests.sh --filter 'NVMeHealthLog'`. Expect FAIL: the test target does not compile, `cannot find 'NVMeHealthLog' in scope`.
-- [ ] Write the implementation. `Sources/Core/NVMeHealthLog.swift` (new file, complete):
+- [x] Run `./run_tests.sh --filter 'NVMeHealthLog'`. Expect FAIL: the test target does not compile, `cannot find 'NVMeHealthLog' in scope`.
+- [x] Write the implementation. `Sources/Core/NVMeHealthLog.swift` (new file, complete):
 
 ```swift
 // NVMeHealthLog.swift — the SSD's own health record: the 512-byte SMART / Health Information log page
@@ -644,8 +655,8 @@ struct NVMeHealthLog: Equatable {
 }
 ```
 
-- [ ] Run `./run_tests.sh --filter 'NVMeHealthLog'`. Expect PASS.
-- [ ] Ready to commit: `Sources/Core/NVMeHealthLog.swift`, `Tests/StatsBarCoreTests/NVMeHealthLogTests.swift` — "feat(disk): decode the SSD's health log"
+- [x] Run `./run_tests.sh --filter 'NVMeHealthLog'`. Expect PASS.
+- [x] Ready to commit: `Sources/Core/NVMeHealthLog.swift`, `Tests/StatsBarCoreTests/NVMeHealthLogTests.swift` — "feat(disk): decode the SSD's health log"
 
 ### Task 4: Reader
 
@@ -661,7 +672,7 @@ struct NVMeHealthLog: Equatable {
 
 **Interfaces:** Consumes Tasks 1–3, `PollingTimer`, `ThrottledBackgroundValue`, `PanelAudience`, `ProcessList.identity(pid:fallback:)`, `ProcessNetworkRates`, `ProcessNetworkSample`. Produces `DiskReader: ObservableObject, MetricReader` with `info: DiskInfo`; `DiskInfo.capacity`, `counters`, `activity`, `health`, `topProcesses: [DiskProcess]`, `processesMeasured`; `DiskProcess.pid/name/icon/readRate/writeRate`.
 
-- [ ] `mkdir -p "$SCRATCH/check"`, then write the failing check as `$SCRATCH/check/main.swift`:
+- [x] `mkdir -p "$SCRATCH/check"`, then write the failing check as `$SCRATCH/check/main.swift`:
 
 ```swift
 // Drives the real DiskReader for a few seconds while moving a known number of bytes through the disk.
@@ -741,14 +752,14 @@ MainActor.assumeIsolated {
 app.run()
 ```
 
-- [ ] Run it (about 30 s). On a machine whose default SDK compiles SwiftUI, drop `-sdk`:
+- [x] Run it (about 30 s). On a machine whose default SDK compiles SwiftUI, drop `-sdk`:
 
 ```bash
 swiftc -target "$(uname -m)-apple-macos13" -sdk /Library/Developer/CommandLineTools/SDKs/MacOSX26.5.sdk "$SCRATCH/check/main.swift" Sources/Core/*.swift Sources/Model/DiskInfo.swift Sources/Reader/{DiskDevice,DiskReader,ProcessDisk,PollingTimer,ThrottledBackgroundValue,ProcessList}.swift -o "$SCRATCH/check/diskcheck" && "$SCRATCH/check/diskcheck"
 ```
 
   Expect FAIL: `DiskInfo.swift`, `DiskDevice.swift`, `DiskReader.swift` and `ProcessDisk.swift` do not exist.
-- [ ] Write the implementation. `Sources/Model/DiskInfo.swift` (new file, complete):
+- [x] Write the implementation. `Sources/Model/DiskInfo.swift` (new file, complete):
 
 ```swift
 // DiskInfo.swift — the startup disk's snapshot: how full it is, how fast it is moving, and what the SSD
@@ -1114,9 +1125,9 @@ final class DiskReader: ObservableObject {
  import Foundation
 ```
 
-- [ ] Run the same command. Expect exit 0 and nine `ok` lines. Compare the last two lines with Finder's free space and with Stats' temperature and health.
-- [ ] Check it finds the startup disk with a disk image mounted: `hdiutil create -size 20m -fs APFS -volname DiskCheck "$SCRATCH/t.dmg" && hdiutil attach "$SCRATCH/t.dmg"`, run the check again (same result expected), then `hdiutil detach /Volumes/DiskCheck`.
-- [ ] Ready to commit: the four new files, `Sources/Reader/MetricReader.swift`, `Sources/Reader/ProcessList.swift` — "feat(disk): read the startup disk's capacity, traffic and health"
+- [x] Run the same command. Expect exit 0 and nine `ok` lines. Compare the last two lines with Finder's free space and with Stats' temperature and health.
+- [x] Check it finds the startup disk with a disk image mounted: `hdiutil create -size 20m -fs APFS -volname DiskCheck "$SCRATCH/t.dmg" && hdiutil attach "$SCRATCH/t.dmg"`, run the check again (same result expected), then `hdiutil detach /Volumes/DiskCheck`.
+- [x] Ready to commit: the four new files, `Sources/Reader/MetricReader.swift`, `Sources/Reader/ProcessList.swift` — "feat(disk): read the startup disk's capacity, traffic and health"
 
 ### Task 5: Popover
 
@@ -1129,7 +1140,7 @@ final class DiskReader: ObservableObject {
 
 **Interfaces:** Consumes `DiskReader`, `DiskInfo` (Task 4), `RingGauge`, `SectionCaption`, `InfoRow`, `WindowVisibilityReporter`. Produces `DiskDetailView(reader: DiskReader)`; `ProcessRow.leadingValue: String? = nil`, `ProcessRow.valueColumnWidth`; `diskMenuBarSymbol`, `diskMenuBarItem(_:)`.
 
-- [ ] `mkdir -p "$SCRATCH/render"`, then write the failing render check as `$SCRATCH/render/main.swift`:
+- [x] `mkdir -p "$SCRATCH/render"`, then write the failing render check as `$SCRATCH/render/main.swift`:
 
 ```swift
 import SwiftUI
@@ -1183,14 +1194,14 @@ MainActor.assumeIsolated {
 app.run()
 ```
 
-- [ ] Run it (about 30 s):
+- [x] Run it (about 30 s):
 
 ```bash
 swiftc -target "$(uname -m)-apple-macos13" -sdk /Library/Developer/CommandLineTools/SDKs/MacOSX26.5.sdk "$SCRATCH/render/main.swift" Sources/Core/*.swift Sources/Model/DiskInfo.swift Sources/Reader/{DiskDevice,DiskReader,ProcessDisk,PollingTimer,ThrottledBackgroundValue,ProcessList}.swift Sources/View/{DiskSection,Components,AppKitBridges,MenuBar}.swift -o "$SCRATCH/render/h" && "$SCRATCH/render/h" "$SCRATCH/render"
 ```
 
   Expect FAIL: `DiskSection.swift` does not exist.
-- [ ] Write the implementation. `Sources/View/DiskSection.swift` (new file, complete):
+- [x] Write the implementation. `Sources/View/DiskSection.swift` (new file, complete):
 
 ```swift
 // DiskSection.swift — the Disk menu-bar item's popover: how full the startup disk is beside its live
@@ -1493,10 +1504,10 @@ private struct DiskHistoryChart: View {
  /// NSImage (so the system tints it white-on-dark / black-on-light like the battery and CPU glyphs).
 ```
 
-- [ ] Run the same command. Expect `ok   menu-bar item`: the symbol alone and "Disk" with no reading, "Disk 67%" with one. Open `disk.png`. Expect: ring and Free/Used/Write/Read beside it; the chart's red half above the midline and blue below, newest at the right; six DETAILS rows; TOP PROCESSES with Read and Write columns lined up under their headers, and the "Your processes only" line below them; no clipped text.
-- [ ] Open `disk-missing.png`. Expect: "…" in the ring and for Free, Used, Write and Read; an empty chart; no DETAILS heading and no rows under it; "Measuring…" under TOP PROCESSES. No "0%" and no "0 bytes/s" anywhere.
-- [ ] Typecheck the whole tree with the command under "Verifying a change" in `CLAUDE.md`. Expect no errors.
-- [ ] Ready to commit: `Sources/View/DiskSection.swift`, `Sources/View/Components.swift`, `Sources/View/MenuBar.swift` — "feat(disk): add the Disk popover and glyph"
+- [x] Run the same command. Expect `ok   menu-bar item`: the symbol alone and "Disk" with no reading, "Disk 67%" with one. Open `disk.png`. Expect: ring and Free/Used/Write/Read beside it; the chart's red half above the midline and blue below, newest at the right; six DETAILS rows; TOP PROCESSES with Read and Write columns lined up under their headers, and the "Your processes only" line below them; no clipped text.
+- [x] Open `disk-missing.png`. Expect: "…" in the ring and for Free, Used, Write and Read; an empty chart; no DETAILS heading and no rows under it; "Measuring…" under TOP PROCESSES. No "0%" and no "0 bytes/s" anywhere.
+- [x] Typecheck the whole tree with the command under "Verifying a change" in `CLAUDE.md`. Expect no errors.
+- [x] Ready to commit: `Sources/View/DiskSection.swift`, `Sources/View/Components.swift`, `Sources/View/MenuBar.swift` — "feat(disk): add the Disk popover and glyph"
 
 ### Task 6: Menu-bar item and hub
 
@@ -1509,8 +1520,8 @@ private struct DiskHistoryChart: View {
 
 **Interfaces:** Consumes `DiskReader`, `DiskDetailView`, and from Task 5 the two `MenuBar.swift` symbols. Produces `StatMetric.disk`; uses `diskMenuBarSymbol`, `diskMenuBarItem(_ capacity: DiskCapacity?) -> (key: String, label: String, render: () -> NSImage)`, the `showDiskItem` key.
 
-- [ ] RED: add only `disk` to `StatMetric` and typecheck the whole tree. Expect two errors in `StatsBarApp.swift`, `switch must be exhaustive`.
-- [ ] Apply the rest. `Sources/View/ControlCenterView.swift`:
+- [x] RED: add only `disk` to `StatMetric` and typecheck the whole tree. Expect two errors in `StatsBarApp.swift`, `switch must be exhaustive`.
+- [x] Apply the rest. `Sources/View/ControlCenterView.swift`:
 
 ```diff
 --- a/Sources/View/ControlCenterView.swift
@@ -1633,8 +1644,8 @@ private struct DiskHistoryChart: View {
              let info = networkReader.info
 ```
 
-- [ ] Typecheck the whole tree. Expect no errors.
-- [ ] Ready to commit: the two files — "feat(disk): add Disk to the menu bar and the hub"
+- [x] Typecheck the whole tree. Expect no errors.
+- [x] Ready to commit: the two files — "feat(disk): add Disk to the menu bar and the hub"
 
 ### Task 7: Verification & Docs
 
@@ -1644,7 +1655,7 @@ private struct DiskHistoryChart: View {
 - Modify `README.md:70` and `README.md:84`
 - Modify `CLAUDE.md` (line count under "Verifying a change")
 
-- [ ] Update the README. `README.md`:
+- [x] Update the README. `README.md`:
 
 ```diff
 --- a/README.md
@@ -1667,7 +1678,7 @@ private struct DiskHistoryChart: View {
    live throughput and session totals.
 ```
 
-- [ ] Recount with the `find` commands in `CLAUDE.md` and correct its figures if they differ from these. `CLAUDE.md`:
+- [x] Recount with the `find` commands in `CLAUDE.md` and correct its figures if they differ from these. `CLAUDE.md`:
 
 ```diff
 --- a/CLAUDE.md
@@ -1676,23 +1687,536 @@ private struct DiskHistoryChart: View {
  ## Verifying a change
  
 -`./run_tests.sh` covers roughly one line in four — about 3,900 of the 14,100 under `Sources/` — so a green
-+`./run_tests.sh` covers roughly one line in four — about 4,200 of the 15,000 under `Sources/` — so a green
++`./run_tests.sh` covers roughly one line in four — about 4,300 of the 15,200 under `Sources/` — so a green
  suite says something about the arithmetic and nothing about the rest. Deliberately approximate:
  the exact pair written here before ("541 of 8,139") was falsified two commits later by a new file in
 ```
 
-- [ ] Run `./run_tests.sh`. Expect all suites to pass, the pure-layer guard included.
-- [ ] Run the whole-tree typecheck from `CLAUDE.md`, then `./build_app.sh --no-launch`. Expect no errors.
-- [ ] Rerun the Task 4 and Task 5 programs on the final tree.
-- [ ] Ask the user before replacing their running StatsBar with the new build. With their yes, launch it and check:
+- [x] Run `./run_tests.sh`. Expect all suites to pass, the pure-layer guard included.
+- [x] Run the whole-tree typecheck from `CLAUDE.md`, then `./build_app.sh --no-launch`. Expect no errors.
+- [x] Rerun the Task 4 and Task 5 programs on the final tree.
+**Do Task 8 first.** The steps below cover it too.
+
+- [x] Ask the user before replacing their running StatsBar with the new build. With their yes, launch it and check:
   - the Disk item sits between Network and RAM and shows the same percentage as the popover and the hub row;
   - clicking the item, and the hub's Disk row, opens the Disk popover;
   - the hub's Disk switch hides and shows the item, and with it hidden the hub row still opens the popover;
   - with the item hidden and everything closed for 15 s, reopening the popover shows no spike in the chart (that reading stops is checked in Task 4);
   - Refresh in the hub updates the free space after a large file is deleted;
   - the RAM popover's process table looks as it did before;
-  - Free, Used, temperature, health and the since-startup totals agree with Stats, open side by side.
+  - Free, Used, and every DETAILS and SMART row of Task 8 (since-startup totals, temperature, health, file system, connection type, lifetime totals, power cycles, power on hours, critical warning, available spare) agree with Stats, open side by side with its details expanded;
+  - with the popover open on the shortest screen available, a second display if there is one, Refresh and Quit are on screen, and the rows scroll if they do not all fit.
 
   Without it, report these as not verified.
-- [ ] Final gate from `~/.claude/CLAUDE.md`, including `code-review-strict`. CI runs the unit tests and the build; it does not run the Task 4 and 5 programs, so put their output in the PR.
-- [ ] Ready to commit: `README.md`, `CLAUDE.md`, this plan — "docs(disk): describe the Disk item"
+
+  Done on 2026-12-29: the user opened the build with Task 8 in it and said it was good, without naming the items, so they are not recorded one by one. Seen separately in an earlier build: the item appears by default, between Network and RAM, with the percentage computed outside the app, and follows a 3 GB file written and deleted. The review fixes came after both.
+- [x] Final gate from `~/.claude/CLAUDE.md`, including `code-review-strict`. CI runs the unit tests and the build; it does not run the Task 4 and 5 programs, so put their output in the PR.
+- [x] Ready to commit: `README.md`, `CLAUDE.md`, this plan — "docs(disk): describe the Disk item"
+
+### Task 8: DETAILS and SMART as in Stats
+
+**Type:** feature, docs · **Test level:** unit for the decoding; end-to-end render, on this Mac's real drive, for the reader and the view, for the reason given in Task 5
+
+Added during execution, after the user asked for both sections with all of Stats' fields. It replaces the DETAILS rows of Task 5 and comes before the open steps of Task 7, which then cover it too: the popover has six DETAILS rows and six SMART rows.
+
+Field list, read from Stats 3.1.6 (`Modules/Disk/popup.swift`), the version running on this Mac. Details: total read, total written, temperature, health, file system, connection type. SMART: total read, total written, power cycles, power on hours, critical warning, available spare.
+
+**Files:**
+- Modify `Sources/Core/NVMeHealthLog.swift`, `Tests/StatsBarCoreTests/NVMeHealthLogTests.swift`
+- Modify `Sources/Model/DiskInfo.swift`, `Sources/Reader/DiskDevice.swift`, `Sources/Reader/DiskReader.swift`
+- Modify `Sources/View/DiskSection.swift`, `Sources/View/BatteryDetailView.swift` (two constants lose `private`)
+- Modify `README.md` (the Disk item)
+
+**Interfaces:** Consumes Tasks 3–5. Produces `NVMeHealthLog.powerCycles`, `powerOnHours: UInt64`, `criticalWarnings: [String]`, `availableSparePercent`, `spareThresholdPercent: Int`, `isSpareLow: Bool`; `DiskDevice.fileSystem`, `connection: String?`; `DiskInfo.fileSystem`, `connection: String?`; `DiskDetailView(reader:screenHeight:)`, the second with a default.
+
+- [x] Write the failing tests. `Tests/StatsBarCoreTests/NVMeHealthLogTests.swift`:
+
+```diff
+--- a/Tests/StatsBarCoreTests/NVMeHealthLogTests.swift
++++ b/Tests/StatsBarCoreTests/NVMeHealthLogTests.swift
+@@ -8,12 +8,12 @@ import Testing
+ struct NVMeHealthLogTests {
+     /// The page an APPLE SSD AP0256Z returned, with every neighbouring field filled in too, so that
+     /// reading the wrong offset gives a wrong number rather than a zero.
+-    private func page(kelvin: UInt16 = 330, used: UInt8 = 3,
++    private func page(warning: UInt8 = 0, kelvin: UInt16 = 330, spare: UInt8 = 100, used: UInt8 = 3,
+                       read: UInt64 = 59_734_721, written: UInt64 = 10_346_905) -> [UInt8] {
+         var b = [UInt8](repeating: 0, count: 512)
+-        b[0] = 0                                  // critical warning
++        b[0] = warning
+         b[1] = UInt8(kelvin & 0xff); b[2] = UInt8(kelvin >> 8)
+-        b[3] = 100                                // available spare
++        b[3] = spare
+         b[4] = 99                                 // available spare threshold
+         b[5] = used
+         func put(_ v: UInt64, at offset: Int) {
+@@ -23,6 +23,10 @@ struct NVMeHealthLogTests {
+         put(written, at: 48)
+         put(3_149_534, at: 64)                    // host read commands
+         put(2_959_810, at: 80)                    // host write commands
++        put(407, at: 96)                          // controller busy time
++        put(218, at: 112)                         // power cycles
++        put(1_432, at: 128)                       // power-on hours
++        put(21, at: 144)                          // unsafe shutdowns
+         return b
+     }
+ 
+@@ -36,6 +40,31 @@ struct NVMeHealthLogTests {
+         #expect(log.lifetimeBytesWritten == 5_297_615_360_000)
+     }
+ 
++    @Test("Decodes power cycles, power-on hours and spare")
++    func decodesSmart() throws {
++        let log = try #require(NVMeHealthLog(page()))
++        #expect(log.powerCycles == 218)
++        #expect(log.powerOnHours == 1_432)
++        #expect(log.availableSparePercent == 100)
++        #expect(log.spareThresholdPercent == 99)
++    }
++
++    @Test("Spare is low below the drive's own threshold, not at it")
++    func lowSpare() throws {
++        #expect(try #require(NVMeHealthLog(page(spare: 99))).isSpareLow == false)
++        #expect(try #require(NVMeHealthLog(page(spare: 98))).isSpareLow)
++    }
++
++    @Test("Every critical-warning bit is named, one without a meaning included", arguments: [
++        (0, []), (0x01, ["Spare below threshold"]), (0x02, ["Temperature out of range"]),
++        (0x04, ["Reliability degraded"]), (0x08, ["Read-only mode"]), (0x10, ["Backup failed"]),
++        (0x20, ["Persistent memory read-only"]), (0x40, ["Unknown warning"]), (0x80, ["Unknown warning"]),
++        (0x81, ["Spare below threshold", "Unknown warning"]),
++    ] as [(UInt8, [String])])
++    func criticalWarnings(byte: UInt8, expected: [String]) throws {
++        #expect(try #require(NVMeHealthLog(page(warning: byte))).criticalWarnings == expected)
++    }
++
+     @Test("A drive past its rated endurance is at 0%, not below")
+     func pastRating() throws {
+         #expect(try #require(NVMeHealthLog(page(used: 130))).healthPercent == 0)
+@@ -51,7 +80,10 @@ struct NVMeHealthLogTests {
+         #expect(try #require(NVMeHealthLog(page(read: .max))).lifetimeBytesRead == .max)
+         var high = page()
+         high[56] = 1                              // upper half of the 128-bit written count
+-        #expect(try #require(NVMeHealthLog(high)).lifetimeBytesWritten == .max)
++        high[120] = 1                             // and of the power cycles
++        let log = try #require(NVMeHealthLog(high))
++        #expect(log.lifetimeBytesWritten == .max)
++        #expect(log.powerCycles == .max)
+     }
+ 
+     @Test("A short page or an unfilled one is no reading, not a healthy drive")
+```
+
+- [x] Run `./run_tests.sh --filter 'NVMeHealthLog'`. Expect FAIL: the test target does not compile, `value of type 'NVMeHealthLog' has no member 'powerCycles'`.
+- [x] Write the decoding. `Sources/Core/NVMeHealthLog.swift`:
+
+```diff
+--- a/Sources/Core/NVMeHealthLog.swift
++++ b/Sources/Core/NVMeHealthLog.swift
+@@ -18,10 +18,19 @@ struct NVMeHealthLog: Equatable {
+     /// Over the drive's whole life, not since boot.
+     let lifetimeBytesRead: UInt64
+     let lifetimeBytesWritten: UInt64
++    let powerCycles: UInt64
++    let powerOnHours: UInt64
++    /// What the drive is warning about, in words; empty when it is not.
++    let criticalWarnings: [String]
++    /// Spare blocks left to replace worn ones, and the level below which the drive says to worry.
++    let availableSparePercent: Int
++    let spareThresholdPercent: Int
+ 
+     /// What is left of the rated endurance, 0…100 — the figure other tools label Health.
+     var healthPercent: Int { max(0, 100 - percentageUsed) }
+ 
++    var isSpareLow: Bool { availableSparePercent < spareThresholdPercent }
++
+     /// nil for anything but a whole log page, and for a page of zeroes: a read that reports success
+     /// without filling the buffer would otherwise come out as a new drive in perfect health.
+     init?(_ bytes: [UInt8]) {
+@@ -30,19 +39,37 @@ struct NVMeHealthLog: Equatable {
+         let kelvin = Int(bytes[1]) | Int(bytes[2]) << 8
+         let celsius = Double(kelvin) - 273.15
+         temperatureC = (celsius > 0 && celsius < 150) ? celsius : nil
++        criticalWarnings = Self.warnings(bytes[0])
++        availableSparePercent = Int(bytes[3])
++        spareThresholdPercent = Int(bytes[4])
+         percentageUsed = Int(bytes[5])
+         lifetimeBytesRead = Self.dataUnits(bytes, at: 32)
+         lifetimeBytesWritten = Self.dataUnits(bytes, at: 48)
++        powerCycles = Self.count(bytes, at: 112)
++        powerOnHours = Self.count(bytes, at: 128)
+     }
+ 
+-    /// A 16-byte little-endian count of "data units", each one thousand 512-byte blocks, as bytes.
+-    /// Saturates instead of trapping: the field is 128 bits wide, and it is the drive that fills it in.
+-    private static func dataUnits(_ bytes: [UInt8], at offset: Int) -> UInt64 {
++    /// One phrase per bit of the critical-warning byte. A bit the specification has not given a meaning
++    /// still gets one: leaving it out would show "None" for a drive that is warning about something.
++    private static func warnings(_ byte: UInt8) -> [String] {
++        let known = ["Spare below threshold", "Temperature out of range", "Reliability degraded",
++                     "Read-only mode", "Backup failed", "Persistent memory read-only"]
++        let named = known.indices.filter { byte & (1 << UInt8($0)) != 0 }.map { known[$0] }
++        return byte >> UInt8(known.count) == 0 ? named : named + ["Unknown warning"]
++    }
++
++    /// A 16-byte little-endian count. Saturates instead of trapping or dropping the upper half: it is the
++    /// drive that fills the field in.
++    private static func count(_ bytes: [UInt8], at offset: Int) -> UInt64 {
+         func word(_ start: Int) -> UInt64 {
+             (0..<8).reduce(0) { $0 | UInt64(bytes[start + $1]) << UInt64(8 * $1) }
+         }
+-        guard word(offset + 8) == 0 else { return .max }
+-        let (value, overflow) = word(offset).multipliedReportingOverflow(by: 512_000)
++        return word(offset + 8) == 0 ? word(offset) : .max
++    }
++
++    /// A count of "data units", each one thousand 512-byte blocks, as bytes.
++    private static func dataUnits(_ bytes: [UInt8], at offset: Int) -> UInt64 {
++        let (value, overflow) = count(bytes, at: offset).multipliedReportingOverflow(by: 512_000)
+         return overflow ? .max : value
+     }
+ }
+```
+
+- [x] Run `./run_tests.sh --filter 'NVMeHealthLog'`. Expect PASS, 8 tests.
+- [x] `mkdir -p "$SCRATCH/smart"`, then write the failing render check as `$SCRATCH/smart/main.swift`:
+
+```swift
+// Renders the Disk popover through the hosting setup the app uses, for each state the new rows have.
+import SwiftUI
+import AppKit
+let app = NSApplication.shared; app.setActivationPolicy(.prohibited)
+let out = CommandLine.arguments[1]
+@MainActor func shot(_ host: NSHostingController<some View>, _ name: String) -> CGFloat {
+    host.view.setFrameSize(host.view.fittingSize); host.view.layoutSubtreeIfNeeded()
+    RunLoop.main.run(until: Date().addingTimeInterval(0.4))
+    host.view.setFrameSize(host.view.fittingSize); host.view.layoutSubtreeIfNeeded()
+    let v = host.view, rep = v.bitmapImageRepForCachingDisplay(in: v.bounds)!; v.cacheDisplay(in: v.bounds, to: rep)
+    try! rep.representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: out + "/\(name).png"))
+    print(name, "height", v.bounds.height, "preferred", host.preferredContentSize.height)
+    return v.bounds.height
+}
+@MainActor func page(warning: UInt8, spare: UInt8) -> NVMeHealthLog {
+    var b = [UInt8](repeating: 0, count: 512)
+    b[0] = warning; b[1] = 0x4a; b[2] = 1; b[3] = spare; b[4] = 10; b[5] = 3; b[34] = 0x8f; b[50] = 0x9d; b[112] = 218; b[129] = 5
+    return NVMeHealthLog(b)!
+}
+MainActor.assumeIsolated {
+    let reader = DiskReader()
+    print("file system", reader.info.fileSystem ?? "nil", "connection", reader.info.connection ?? "nil")
+    reader.setPanelOpen(true)
+    RunLoop.main.run(until: Date().addingTimeInterval(3))
+    print("live", reader.info.health as Any)
+    guard let live = reader.info.health, live.powerCycles > 0, live.powerOnHours > 0, reader.info.fileSystem == "APFS",
+          reader.info.connection != nil else { print("FAIL a field was not read"); exit(1) }
+    reader.setPanelOpen(false); reader.setItemVisible(false)
+    RunLoop.main.run(until: Date().addingTimeInterval(0.3))
+    let rows = (0..<5).map { DiskProcess(pid: 90_000 + $0, name: "A process with a long name \($0)", icon: nil, readRate: 999_900_000, writeRate: 1_200_000) }
+    func host(_ screen: CGFloat) -> NSHostingController<some View> {
+        let h = NSHostingController(rootView: DiskDetailView(reader: reader, screenHeight: screen).environment(\.colorScheme, .dark).background(Color(white: 0.17)))
+        h.sizingOptions = [.preferredContentSize]
+        h.view.appearance = NSAppearance(named: .darkAqua)
+        return h
+    }
+    reader.info.topProcesses = rows; reader.info.processesMeasured = true
+    let full = shot(host(2000), "full")
+    reader.info.health = page(warning: 0x03, spare: 4)
+    let alert = shot(host(2000), "alert")
+    reader.info.health = live
+    let small = shot(host(800), "small")
+    reader.info.health = nil
+    let noSmart = shot(host(2000), "no-smart")
+    // The cap has to follow the popover to another screen, which only this callback tells it about.
+    let moved = host(2000)
+    _ = shot(moved, "moved")
+    func reporter(in view: NSView) -> WindowVisibilityView? {
+        (view as? WindowVisibilityView) ?? view.subviews.lazy.compactMap { reporter(in: $0) }.first
+    }
+    reporter(in: moved.view)?.onScreenHeight?(700)
+    _ = shot(moved, "moved")
+    let afterMove = moved.preferredContentSize.height   // what NSPopover sizes itself by
+    guard afterMove <= 630, afterMove > 500 else { print("FAIL the cap did not follow the screen"); exit(1) }
+    guard full > 800, small <= 720, small > 600, alert > full, noSmart < full - 120 else { print("FAIL heights"); exit(1) }
+    print("ok   heights"); exit(0)
+}
+```
+
+- [x] Run it (about 30 s; not inside a sandbox, which hides the drive's health log):
+
+```bash
+swiftc -target "$(uname -m)-apple-macos13" -sdk /Library/Developer/CommandLineTools/SDKs/MacOSX26.5.sdk "$SCRATCH/smart/main.swift" $(find Sources -name '*.swift' ! -name StatsBarApp.swift) -F Frameworks -framework Sparkle -Xlinker -rpath -Xlinker "$PWD/Frameworks" -o "$SCRATCH/smart/h" && "$SCRATCH/smart/h" "$SCRATCH/smart"
+```
+
+  Expect FAIL: `value of type 'DiskInfo' has no member 'fileSystem'`.
+- [x] Write the reader and the view. `Sources/Model/DiskInfo.swift`:
+
+```diff
+--- a/Sources/Model/DiskInfo.swift
++++ b/Sources/Model/DiskInfo.swift
+@@ -23,6 +23,10 @@ struct DiskInfo {
+     /// nil on a drive that keeps no NVMe health log, such as a SATA SSD or a hard disk, and when the last
+     /// read failed: an old temperature would pass for the current one.
+     var health: NVMeHealthLog?
++    /// "APFS", and how the drive is attached: "Apple Fabric", "PCI-Express", "USB". nil when macOS does
++    /// not say.
++    var fileSystem: String?
++    var connection: String?
+ 
+     /// The busiest processes, popover-only. Empty means nothing is moving data once
+     /// `processesMeasured` is true, and "not measured yet" before that.
+```
+ `Sources/Reader/DiskDevice.swift`:
+
+```diff
+--- a/Sources/Reader/DiskDevice.swift
++++ b/Sources/Reader/DiskDevice.swift
+@@ -15,6 +15,9 @@ final class DiskDevice: @unchecked Sendable {
+     private let driver: io_registry_entry_t
+     /// The entry that offers the NVMe SMART interface; IO_OBJECT_NULL when the drive has none.
+     private let smartService: io_registry_entry_t
++    /// The two names in the DETAILS rows. Read once: neither can change while the system runs from the disk.
++    let fileSystem: String?
++    let connection: String?
+ 
+     /// The disk holding "/", or nil when the walk finds no driver.
+     init?() {
+@@ -38,6 +41,16 @@ final class DiskDevice: @unchecked Sendable {
+             IORegistryEntryCreateCFProperty($0, "NVMe SMART Capable" as CFString, kCFAllocatorDefault, 0)?
+                 .takeRetainedValue() as? Bool == true
+         }) ?? IO_OBJECT_NULL
++
++        let type = withUnsafeBytes(of: &fs.f_fstypename) { raw in
++            String(decoding: raw.prefix { $0 != 0 }, as: UTF8.self)
++        }
++        fileSystem = type.isEmpty ? nil : type.uppercased()
++        // On an entry above the driver, and which one differs between drives, so the search goes upwards.
++        let protocolCharacteristics = IORegistryEntrySearchCFProperty(
++            driver, kIOServicePlane, "Protocol Characteristics" as CFString, kCFAllocatorDefault,
++            IOOptionBits(kIORegistryIterateRecursively | kIORegistryIterateParents)) as? [String: Any]
++        connection = protocolCharacteristics?["Physical Interconnect"] as? String
+     }
+ 
+     deinit {
+```
+ `Sources/Reader/DiskReader.swift`:
+
+```diff
+--- a/Sources/Reader/DiskReader.swift
++++ b/Sources/Reader/DiskReader.swift
+@@ -42,6 +42,8 @@ final class DiskReader: ObservableObject {
+     }
+ 
+     init() {
++        info.fileSystem = device?.fileSystem
++        info.connection = device?.connection
+         applyCadence()
+         refresh()
+     }
+```
+ `Sources/View/BatteryDetailView.swift`:
+
+```diff
+--- a/Sources/View/BatteryDetailView.swift
++++ b/Sources/View/BatteryDetailView.swift
+@@ -78,7 +78,8 @@ struct BatteryDetailView: View {
+ 
+     // Fraction of the shown-on screen's height the popover may occupy before it starts scrolling.
+     // screeninfo.swift holds a copy of this factor: change the two together.
+-    private static let panelHeightFraction: CGFloat = 0.9
++    // Shared with the Disk popover.
++    static let panelHeightFraction: CGFloat = 0.9
+ 
+     // Caps the popover so it never grows past `panelHeightFraction` of the screen it's shown on —
+     // beyond that, the content scrolls instead of pushing the window further down.
+@@ -86,7 +87,7 @@ struct BatteryDetailView: View {
+ 
+     // Best guess before the popover window exists: the menu-bar screen (frame origin (0,0) in
+     // AppKit's global space — rock-solid, unlike screens[] order or focus-following NSScreen.main).
+-    private static var initialScreenHeight: CGFloat {
++    static var initialScreenHeight: CGFloat {
+         let menuBarScreen = NSScreen.screens.first(where: { $0.frame.origin == .zero })
+             ?? NSScreen.screens.first
+             ?? NSScreen.main
+```
+ `Sources/View/DiskSection.swift`:
+
+```diff
+--- a/Sources/View/DiskSection.swift
++++ b/Sources/View/DiskSection.swift
+@@ -1,6 +1,7 @@
+ // DiskSection.swift — the Disk menu-bar item's popover: how full the startup disk is beside its live
+-// read and write rates, their recent history, the SSD's totals and health, and the processes behind the
+-// traffic. Reads are blue and writes red throughout, as download and upload are in the Network popover.
++// read and write rates, their recent history, the disk's details, the SSD's SMART record, and the
++// processes behind the traffic. DETAILS and SMART carry the rows Stats shows, in its order. Reads are
++// blue and writes red throughout, as download and upload are in the Network popover.
+ 
+ import SwiftUI
+ import AppKit
+@@ -8,12 +9,34 @@ import AppKit
+ struct DiskDetailView: View {
+     @ObservedObject var reader: DiskReader
+ 
++    /// Of the screen the popover is on; a guess until it has a window (see BatteryDetailView).
++    @State var screenHeight = BatteryDetailView.initialScreenHeight
++
+     private var info: DiskInfo { reader.info }
+ 
+     static let readColor = Color.blue
+     static let writeColor = Color.red
+ 
++    /// Every row at once is about 900 pt tall, more than a 13-inch screen has, so past the cap the rows
++    /// scroll and the buttons stay in reach. ViewThatFits rather than BatteryDetailView's measuring: this
++    /// popover has one scrolling part and nothing in it expands.
+     var body: some View {
++        VStack(spacing: 14) {
++            ViewThatFits(in: .vertical) {
++                content
++                ScrollView { content.background(OverlayScrollerConfigurator()) }
++            }
++            footer
++        }
++        .padding(.vertical, 14)
++        .frame(width: 300)
++        .frame(maxHeight: screenHeight * BatteryDetailView.panelHeightFraction)
++        .fixedSize(horizontal: false, vertical: true)
++        .background(WindowVisibilityReporter(onChange: { reader.setPanelOpen($0) },
++                                             onScreenHeight: { if $0 > 0 { screenHeight = $0 } }))
++    }
++
++    private var content: some View {
+         VStack(alignment: .leading, spacing: 14) {
+             Text("Disk")
+                 .font(.system(size: 19.5, weight: .semibold))
+@@ -24,12 +47,17 @@ struct DiskDetailView: View {
+             SectionCaption("USAGE HISTORY")
+             DiskHistoryChart(activity: info.activity)
+ 
+-            if info.counters != nil || info.health != nil { details }
++            if hasDetails { details }
++            if let health = info.health { smart(health) }
+ 
+             topProcesses
++        }
++        .padding(.horizontal, 14)
++    }
+ 
++    private var footer: some View {
++        VStack(spacing: 14) {
+             Divider()
+-
+             HStack {
+                 Button("Refresh") { reader.refresh() }
+                 Spacer()
+@@ -37,10 +65,7 @@ struct DiskDetailView: View {
+             }
+             .controlSize(.small)
+         }
+-        .padding(14)
+-        .frame(width: 300)
+-        .fixedSize(horizontal: false, vertical: true)
+-        .background(WindowVisibilityReporter(onChange: { reader.setPanelOpen($0) }))
++        .padding(.horizontal, 14)
+     }
+ 
+     // MARK: Summary
+@@ -81,6 +106,10 @@ struct DiskDetailView: View {
+ 
+     // MARK: Details
+ 
++    private var hasDetails: Bool {
++        info.counters != nil || info.health != nil || info.fileSystem != nil || info.connection != nil
++    }
++
+     /// A row with no reading is left out: a SATA or external startup disk keeps no NVMe health log.
+     private var details: some View {
+         VStack(alignment: .leading, spacing: 14) {
+@@ -91,13 +120,32 @@ struct DiskDetailView: View {
+                     InfoRow(label: "Written since startup", value: fmtBytes(counters.bytesWritten))
+                 }
+                 if let health = info.health {
+-                    InfoRow(label: "Lifetime read", value: fmtBytes(health.lifetimeBytesRead))
+-                    InfoRow(label: "Lifetime written", value: fmtBytes(health.lifetimeBytesWritten))
+                     if let celsius = health.temperatureC {
+                         InfoRow(label: "Temperature", value: "\(roundedInt(celsius))°C")
+                     }
+                     InfoRow(label: "Health", value: "\(health.healthPercent)%")
+                 }
++                if let fileSystem = info.fileSystem { InfoRow(label: "File system", value: fileSystem) }
++                if let connection = info.connection { InfoRow(label: "Connection type", value: connection) }
++            }
++        }
++    }
++
++    // MARK: SMART
++
++    private func smart(_ health: NVMeHealthLog) -> some View {
++        VStack(alignment: .leading, spacing: 14) {
++            SectionCaption("SMART")
++            VStack(spacing: 6) {
++                InfoRow(label: "Lifetime read", value: fmtBytes(health.lifetimeBytesRead))
++                InfoRow(label: "Lifetime written", value: fmtBytes(health.lifetimeBytesWritten))
++                InfoRow(label: "Power cycles", value: "\(health.powerCycles)")
++                InfoRow(label: "Power on hours", value: "\(health.powerOnHours)")
++                DiskAlertRow(label: "Critical warning",
++                             values: health.criticalWarnings.isEmpty ? ["None"] : health.criticalWarnings,
++                             isAlert: !health.criticalWarnings.isEmpty)
++                DiskAlertRow(label: "Available spare", values: ["\(health.availableSparePercent)%"],
++                             isAlert: health.isSpareLow)
+             }
+         }
+     }
+@@ -151,6 +199,26 @@ private struct DiskFigure: View {
+     }
+ }
+ 
++/// An InfoRow that turns red when the drive is reporting trouble. Each value has its own line: a drive can
++/// raise several warnings at once, and ValueText cuts a longer line off.
++private struct DiskAlertRow: View {
++    let label: String
++    let values: [String]
++    let isAlert: Bool
++
++    var body: some View {
++        HStack(alignment: .top) {
++            Text(label)
++            Spacer()
++            VStack(alignment: .trailing, spacing: 2) {
++                ForEach(values, id: \.self) { ValueText(value: $0) }
++            }
++            .foregroundStyle(isAlert ? Color.red : Color.primary)
++        }
++        .font(.system(size: 12))
++    }
++}
++
+ /// Header of the two rate columns, coloured like the chart.
+ private struct DiskProcessHeader: View {
+     var body: some View {
+```
+
+- [x] Run the same command. Expect `ok   heights` and exit 0 (the last `moved` line has a preferred height of 630 at most); `live` with the drive's own cycles and hours. Open the four images. `full.png`: DETAILS with six rows, SMART with six rows, "None" and the spare in the normal colour. `alert.png`: two warnings on two lines and the spare, all red. `small.png`: 720 pt high, Refresh and Quit at the bottom. `no-smart.png`: no SMART heading, and DETAILS without Temperature and Health.
+- [x] Rerun the Task 4 and Task 5 programs. Expect the same results; `disk.png` now has the two sections, its table possibly scrolled out of view on a screen under about 1,000 pt, and `disk-missing.png` has neither. The Task 5 command needs `Sources/View/BatteryDetailView.swift` for the two constants, which pulls in most of the tree, so compile it with this task's file list instead.
+- [x] Update the README. `README.md`:
+
+```diff
+--- a/README.md
++++ b/README.md
+@@ -83,9 +83,10 @@ Seven further menu-bar items are optional, each with its own popover:
+   or compute. No ANE utilisation and no FPS — neither exists to read (see `Sources/View/GPUSection.swift`).
+ - **Memory** — App / Wired / Compressed / Cached Files / Free, with the same per-process list.
+ - **Disk** — the startup disk: free space as Finder counts it, live read and write rates over a history
+-  chart, bytes moved since startup and over the SSD's life, its temperature and remaining endurance, and the
+-  processes behind the traffic. macOS reports disk use only for your own processes, so a system daemon such
+-  as Spotlight's indexer does not appear there.
++  chart, bytes moved since startup, file system and connection, and the processes behind the traffic. An
++  NVMe drive adds its SMART record: temperature, remaining endurance, lifetime totals, power cycles and
++  hours, spare blocks and any critical warning. macOS reports disk use only for your own processes, so a
++  system daemon such as Spotlight's indexer does not appear there.
+ - **Network** — interface, addresses, DNS resolvers, Wi-Fi name and signal, public IP with country flag,
+   live throughput and session totals.
+ - **Bluetooth** — connected accessories and their battery levels, including BLE devices that
+```
+
+- [x] Recount the lines as in Task 7 and correct `CLAUDE.md` if its rounded figures no longer hold. Run `./run_tests.sh`, the whole-tree typecheck and `./build_app.sh --no-launch`. Expect no errors.
+- [x] Ready to commit: the files above — "feat(disk): show the Details and SMART rows Stats has"
