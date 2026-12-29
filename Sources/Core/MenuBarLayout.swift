@@ -68,7 +68,8 @@ struct MenuBarLayout<ID: Hashable>: Equatable {
 /// above the button too, so testing the button would leave strips that close and at once reopen.
 /// NSMouseInRect for the reason given in `segmentID(atX:cursor:buttonDisplay:)`. With no window there
 /// is nothing to be on, and the click dismisses. The item's copy on another display is outside this
-/// frame, so a click there counts as elsewhere.
+/// frame, so a click there counts as elsewhere. Whether the action also fires in the strip between the
+/// button's bottom edge and the window's was not measured.
 func isOnStatusItem(_ click: CGPoint, itemWindow: CGRect?) -> Bool {
     guard let itemWindow else { return false }
     return NSMouseInRect(click, itemWindow, false)

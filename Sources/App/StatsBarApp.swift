@@ -335,8 +335,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             [weak self] event in
             // A global event has no window, so its locationInWindow is already in screen
             // coordinates, and unlike NSEvent.mouseLocation it is where the click happened.
-            // An auto-hiding bar, as over a full-screen app, is not "hidden": it slides back under the
-            // pointer and the action gets the click.
+            // An auto-hiding bar does not count as hidden: with it, a click at the very top edge reached
+            // the action. Clicks a little below the edge were not measured.
             if event.type == .leftMouseDown,
                isLeftToButtonAction(
                    event.locationInWindow, itemWindow: self?.statusItem.button?.window?.frame,
