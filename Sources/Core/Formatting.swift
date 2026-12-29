@@ -1,6 +1,6 @@
 // Formatting.swift — small presentation helpers shared across the views.
 //
-// The scaling formatters below (fmtProcessMemory, fmtBytes, fmtRateParts) share one rule that is easy
+// The scaling formatters below (fmtProcessMemory, fmtBytes, fmtNetworkRateParts) share one rule that is easy
 // to get wrong: the unit has to be chosen from the value AS PRINTED, not from the raw one. Deciding the
 // unit first and rounding inside it lets the top of each band round straight past the band, which is
 // how this file used to print "1024 MB", "1000.0 KB" and "1000 B/s" — readings those units cannot have
@@ -111,24 +111,25 @@ func fmtRate(_ bytesPerSec: Double) -> String {
     fmtBytes(UInt64(max(0, roundedInt(bytesPerSec)))) + "/s"
 }
 
-/// Splits a bytes/sec rate into a big number and its unit ("2" + "KB/s") for the prominent
-/// Download/Upload header. Whole numbers up to KB/s (like the reference design); one decimal for
-/// small MB/s+ so a slow megabyte-range link still reads meaningfully.
-func fmtRateParts(_ bytesPerSec: Double) -> (value: String, unit: String) {
-    let units = ["B/s", "KB/s", "MB/s", "GB/s"]
-    // 999.5, not 1000: near the top of a band this always prints a whole number (the one-decimal form
-    // below only applies under 10), so half a unit is where the printed figure would become "1000".
-    let promoteAbove = 999.5
-    var value = max(0, bytesPerSec)
-    var i = 0
-    while value >= promoteAbove && i < units.count - 1 { value /= 1000; i += 1 }
-    let valueStr: String
-    switch i {
-    case 0, 1: valueStr = String(roundedInt(value))                        // B/s, KB/s → whole
-    default:   valueStr = value < 10 ? String(format: "%.1f", value)          // small MB/s+ → 1 dp
-                                     : String(roundedInt(value))
-    }
-    return (valueStr, units[i])
+/// A network rate as the Network popover prints it: Stats' format, the figure apart from its unit for the
+/// large Upload and Download readings. Nothing below 1000 B/s is shown, "0 KB/s", and the menu bar, the
+/// hub and the Disk popover keep their own formats (menuBarRate, fmtRate).
+///
+/// Each boundary is Stats' own lowered by half of the last digit printed, by the rule in the header of
+/// this file: as Stats writes them, 999 500 B/s reads "1000 KB/s" and 99.95 MB/s reads "100.0 MB/s".
+/// A negative or non-finite rate is no reading at all and prints as zero.
+func fmtNetworkRateParts(_ bytesPerSec: Double) -> (value: String, unit: String) {
+    guard bytesPerSec.isFinite, bytesPerSec >= 1_000 else { return ("0", "KB/s") }
+    if bytesPerSec < 999_500 { return (String(format: "%.0f", bytesPerSec / 1e3), "KB/s") }
+    if bytesPerSec < 99_950_000 { return (String(format: "%.1f", bytesPerSec / 1e6), "MB/s") }
+    if bytesPerSec < 999_500_000 { return (String(format: "%.0f", bytesPerSec / 1e6), "MB/s") }
+    return (String(format: "%.1f", bytesPerSec / 1e9), "GB/s")
+}
+
+/// The same reading as one string, for the process rows and the usage chart's peaks.
+func fmtNetworkRate(_ bytesPerSec: Double) -> String {
+    let parts = fmtNetworkRateParts(bytesPerSec)
+    return "\(parts.value) \(parts.unit)"
 }
 
 /// Short bytes/sec for the menu bar: whole numbers, keeping one decimal only for the single-digit
@@ -182,6 +183,21 @@ func menuBarRate(_ bytesPerSec: Double) -> String {
 /// The width is *computed* from this string at draw time, so a formatter change that grows an output
 /// by one character would otherwise start clipping the glyph with nothing to say so.
 let menuBarRateWidestSample = "999 MB/s"
+
+/// The Network popover's "Interface" value, as Stats writes it: "Wi-Fi (en0, CH)". The country code is
+/// the Wi-Fi radio's own and is left out when there is none.
+func fmtInterface(service: String?, bsd: String?, countryCode: String?) -> String {
+    guard let name = service ?? bsd else { return "—" }
+    let country = countryCode.flatMap { $0.isEmpty ? nil : $0 }
+    let details = [service == nil ? nil : bsd, country].compactMap { $0 }
+    return details.isEmpty ? name : "\(name) (\(details.joined(separator: ", ")))"
+}
+
+/// A negotiated link speed, "866Mbps" with no space as Stats has it, or nil when there is none to show.
+func fmtLinkSpeed(_ mbps: Double?) -> String? {
+    guard let mbps, mbps.isFinite, mbps > 0 else { return nil }
+    return String(format: "%.0fMbps", mbps)
+}
 
 /// CFBundleShortVersionString → what the user sees for it.
 ///

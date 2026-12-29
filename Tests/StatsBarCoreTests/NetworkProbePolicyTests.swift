@@ -36,9 +36,9 @@ import Testing
         action(state(sent: age != nil, failed: failed), popoverOpen: popoverOpen, enabled: enabled, age: age, force: force)
     }
 
-    @Test func firstOpenLooksUpAndPings() {
+    @Test func firstOpenLooksUpAndProbes() {
         #expect(lookup(age: nil) == .fetch)
-        #expect(policy.pingDue(popoverOpen: true, sinceLast: nil, force: false))
+        #expect(policy.probeDue(popoverOpen: true, sinceLast: nil, force: false))
     }
 
     @Test func reopenWithinFiveMinutesUsesTheCachedValue() {
@@ -51,9 +51,11 @@ import Testing
         #expect(lookup(age: 300) == .fetch)
     }
 
-    @Test func pingKeepsItsThreeSecondSpacing() {
-        #expect(!policy.pingDue(popoverOpen: true, sinceLast: 2, force: false))
-        #expect(policy.pingDue(popoverOpen: true, sinceLast: 3, force: false))
+    @Test func theProbeGoesEverySecond() {
+        #expect(!policy.probeDue(popoverOpen: true, sinceLast: 0.5, force: false))
+        #expect(policy.probeDue(popoverOpen: true, sinceLast: 1, force: false))
+        // The 1 Hz timer can fire a little early; waiting for a whole second would skip that tick.
+        #expect(policy.probeDue(popoverOpen: true, sinceLast: 0.95, force: false))
     }
 
     @Test func nothingIsSentWithoutTheNetworkPopover() {
@@ -62,7 +64,7 @@ import Testing
             for force in [false, true] {
                 #expect(lookup(popoverOpen: false, age: age, force: force) == .keep)
                 #expect(lookup(popoverOpen: false, age: age, failed: true, force: force) == .keep)
-                #expect(!policy.pingDue(popoverOpen: false, sinceLast: age, force: force))
+                #expect(!policy.probeDue(popoverOpen: false, sinceLast: age, force: force))
             }
         }
     }
@@ -70,7 +72,7 @@ import Testing
     @Test func refreshButtonIgnoresTheAgeLimits() {
         #expect(lookup(age: 1, force: true) == .fetch)
         #expect(lookup(age: 1, failed: true, force: true) == .fetch)
-        #expect(policy.pingDue(popoverOpen: true, sinceLast: 1, force: true))
+        #expect(policy.probeDue(popoverOpen: true, sinceLast: 1, force: true))
     }
 
     @Test func failedLookupIsRetriedAfterThirtySecondsNotOnEveryOpen() {

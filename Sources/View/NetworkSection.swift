@@ -1,119 +1,121 @@
-// NetworkSection.swift — the Network tab's contents, laid out to mirror the reference design:
-// throughput totals + link/internet status + latency/jitter up top, an INTERFACE block (interface
-// name, MAC, Wi-Fi radio details, DNS), and an ADDRESS block (local + optional public IP with a
-// country flag). All fields come from a single NetworkReader; anything not yet read is simply
-// omitted rather than shown blank.
+// NetworkSection.swift — the Network menu-bar item's popover, laid out like Stats' Network popup: the live
+// rates with connection state, latency and jitter beside them, a two-way usage history, the grid of probe
+// results, then Details, Interface, Address and Top processes. All fields come from a single
+// NetworkReader; anything not yet read is simply omitted rather than shown blank.
+//
+// As in the other popovers laid out like Stats, only what Stats shows is visible. What StatsBar alone
+// reads goes to a tooltip: the IPv6 address to "Local IP", the state of the public-IP lookup to the
+// address refresh button. Whether to look the public IP up at all is set in the Control Center.
+//
+// Separate from the battery popover — its own menu-bar item, its own window — so the two panels never
+// share space. The window-visibility reporter tells NetworkReader when to run its heavier work (reachability probe +
+// public-IP lookup); the light throughput read keeps running regardless so the menu-bar rate stays live
+// even while this popover is closed.
 
 import SwiftUI
 import AppKit
 
-/// The Network menu-bar item's popover: the full network readout plus a pinned Refresh/Quit footer.
-/// Separate from the battery popover — its own menu-bar item, its own window — so the two panels
-/// never share space. The window-visibility reporter tells NetworkReader when to run its heavier
-/// work (ping + public-IP lookup); the light throughput read keeps running regardless so the
-/// menu-bar rate stays live even while this popover is closed.
-struct NetworkDetailView: View {
-    @ObservedObject var reader: NetworkReader
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            NetworkSection(reader: reader)
-
-            Divider()
-
-            HStack {
-                Button("Refresh") { reader.refresh() }
-                Spacer()
-                Button("Quit") { NSApp.terminate(nil) }
-            }
-            .controlSize(.small)
-        }
-        .padding(14)
-        .frame(width: 300)
-        .fixedSize(horizontal: false, vertical: true)
-        .background(WindowVisibilityReporter(onChange: { reader.setPanelOpen($0) }))
-    }
+/// Colour key of the rates, the chart, the totals and the process columns. Stats' defaults.
+enum NetworkPalette {
+    static let upload = Color.red
+    static let download = Color.blue
 }
 
-struct NetworkSection: View {
+struct NetworkDetailView: View {
     @ObservedObject var reader: NetworkReader
+    let actions: PopoverActions
+
+    /// Read here, set in the Control Center. The addresses of the last lookup outlive the switch until the
+    /// reader's next full read, so the rows are gated on it too.
     @AppStorage("showPublicIP") private var showPublicIP = true
+    /// The radio and DNS rows, folded away until asked for, as in Stats.
+    @AppStorage("showNetworkInterfaceDetails") private var showInterfaceDetails = false
 
     private var info: NetworkInfo { reader.info }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack {
-                Text("🌐 Network").font(.headline)
-                Spacer()
-                if let svc = info.serviceName ?? info.interfaceName {
-                    Text(svc).font(.caption).foregroundStyle(.secondary).lineLimit(1)
-                }
-            }
-
+        MetricPopover(title: "Network", activityMonitorTab: 4, actions: actions,
+                      onVisibilityChange: { reader.setPanelOpen($0) }) {
             if info.interfaceName == nil {
                 Text("No active network connection.")
-                    .font(.caption).foregroundStyle(.secondary)
+                    .font(.system(size: 12)).foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .center)
+                    .padding(.vertical, 12)
             } else {
-                NetRateHeader(downloadRate: info.downloadRate, uploadRate: info.uploadRate)
-                Divider()
-                overview
+                dashboard
+                PopoverCaption("Usage history")
+                RateHistoryChart(history: info.history, uploadColor: NetworkPalette.upload,
+                                 downloadColor: NetworkPalette.download)
+                PopoverCaption("Connectivity history")
+                ConnectivityGrid(history: info.connectivity)
+                totals
                 interfaceBlock
                 addressBlock
                 processBlock
-                controls
             }
         }
     }
 
-    // MARK: Overview (throughput + status + latency)
+    // MARK: Dashboard
+
+    private var dashboard: some View {
+        Dashboard(figures: [
+            .init(symbol: "globe", value: info.probe.statusText, caption: "Internet connection"),
+            .init(symbol: "timer", value: info.probe.latencyText, caption: "Latency"),
+            .init(symbol: "waveform.path.ecg", value: info.probe.jitterText, caption: "Jitter"),
+        ]) {
+            VStack(alignment: .leading, spacing: 10) {
+                NetRate(symbol: "arrow.up", label: "Upload", rate: info.uploadRate, color: NetworkPalette.upload)
+                NetRate(symbol: "arrow.down", label: "Download", rate: info.downloadRate,
+                        color: NetworkPalette.download)
+            }
+        }
+    }
+
+    // MARK: Totals
 
     @ViewBuilder
-    private var overview: some View {
-        VStack(spacing: 6) {
-            // Live rate is shown prominently in NetRateHeader above, so these rows are just the
-            // cumulative session totals.
-            NetTotalRow(color: .red, label: "Total upload", value: fmtBytes(info.uploadTotal))
-            NetTotalRow(color: .blue, label: "Total download", value: fmtBytes(info.downloadTotal))
-
-            NetBadgeRow(label: "Status", up: info.isUp)
-            NetBadgeRow(label: "Internet connection", up: info.internetReachable)
-
-            InfoRow(label: "Latency",
-                    value: info.latencyMs.map { String(format: "%.2f ms", $0) } ?? "—")
-            InfoRow(label: "Jitter",
-                    value: info.jitterMs.map { String(format: "%.2f ms", $0) } ?? "—")
+    private var totals: some View {
+        PopoverCaption("Details") {
+            CaptionButton(symbol: "arrow.clockwise", name: "Reset totals") { reader.resetTotals() }
         }
+        StatRow(color: NetworkPalette.upload, label: "Total upload", value: fmtBytes(info.uploadTotal),
+                help: totalsSince)
+        StatRow(color: NetworkPalette.download, label: "Total download", value: fmtBytes(info.downloadTotal),
+                help: totalsSince)
+    }
+
+    private var totalsSince: String {
+        guard let reset = info.totalsLastReset else { return "Never reset" }
+        return "Last reset: \(reset.formatted(date: .abbreviated, time: .shortened))"
     }
 
     // MARK: Interface block
 
     @ViewBuilder
     private var interfaceBlock: some View {
-        SectionCaption("INTERFACE")
-        VStack(spacing: 6) {
-            InfoRow(label: "Interface", value: interfaceValue)
-            if let mac = info.macAddress {
-                InfoRow(label: "Physical address", value: mac)
+        PopoverCaption("Interface") {
+            CaptionButton(symbol: "slider.horizontal.3", name: "Details", isOn: showInterfaceDetails) {
+                showInterfaceDetails.toggle()
             }
+        }
+        if info.isWiFi { networkNameRow }
+        StatRow(label: "Interface",
+                value: fmtInterface(service: info.serviceName, bsd: info.interfaceName,
+                                    countryCode: info.wifiCountryCode))
+        StatRow(label: "Status", value: info.isUp ? "Up" : "Down")
+        if let mac = info.macAddress {
+            StatRow(label: "Physical address", value: mac)
+        }
+        if showInterfaceDetails {
             if info.isWiFi {
-                networkNameRow
-                if let phy = info.phyMode { InfoRow(label: "Standard", value: phy) }
-                if let ch = channelValue { InfoRow(label: "Channel", value: ch) }
-                if let tx = info.txRate { InfoRow(label: "Speed", value: String(format: "%.0f Mbps", tx)) }
+                if let phy = info.phyMode { StatRow(label: "Wi-Fi standard", value: phy) }
+                if let ch = channelValue { StatRow(label: "Channel", value: ch) }
             }
+            if let speed = fmtLinkSpeed(info.linkSpeed) { StatRow(label: "Link speed", value: speed) }
             if !info.dnsServers.isEmpty {
                 NetDNSRow(servers: info.dnsServers)
             }
-        }
-    }
-
-    private var interfaceValue: String {
-        switch (info.serviceName, info.interfaceName) {
-        case let (svc?, bsd?): return "\(svc) (\(bsd))"
-        case let (svc?, nil):  return svc
-        case let (nil, bsd?):  return bsd
-        default:               return "—"
         }
     }
 
@@ -129,11 +131,11 @@ struct NetworkSection: View {
     private var networkNameRow: some View {
         if let ssid = info.ssid {
             let rssi = info.rssi.map { " (\($0))" } ?? ""
-            InfoRow(label: "Network", value: ssid + rssi)
+            StatRow(label: "Network", value: ssid + rssi)
         } else if needsLocationForSSID {
             let decided = reader.locationStatus != .notDetermined  // already asked once
             HStack {
-                Text("Network")
+                Text("Network:")
                 Spacer()
                 Button {
                     if decided {
@@ -144,15 +146,16 @@ struct NetworkSection: View {
                         reader.requestLocationForSSID()   // the single system prompt
                     }
                 } label: {
-                    Text(decided ? "Enable in Settings ›" : "Show name (allow Location)")
+                    Text(decided ? "Open Location Settings" : "Allow access to Wi-Fi details")
                         .font(.system(size: 11))
                 }
-                .buttonStyle(.plain)
-                .foregroundStyle(Color.accentColor)
+                .controlSize(.small)
             }
-            .font(.system(size: 12))
+            .font(.system(size: 13))
+            .padding(.horizontal, 3)
+            .frame(height: PopoverMetrics.rowHeight)
         } else if let rssi = info.rssi {
-            InfoRow(label: "Network", value: "signal \(rssi) dBm")
+            StatRow(label: "Network", value: "signal \(rssi) dBm")
         }
     }
 
@@ -170,159 +173,90 @@ struct NetworkSection: View {
 
     @ViewBuilder
     private var addressBlock: some View {
-        SectionCaption("ADDRESS")
-        VStack(spacing: 6) {
-            if let v4 = info.localIPv4 { InfoRow(label: "Local IP", value: v4) }
-            if let v6 = info.localIPv6 { InfoRow(label: "Local IPv6", value: v6) }
-
-            if showPublicIP {
-                let flag = info.countryCode.map { " " + flagEmoji($0) } ?? ""
-                if let p4 = info.publicIPv4 { InfoRow(label: "Public IP", value: p4 + flag) }
-                if let p6 = info.publicIPv6 { InfoRow(label: "Public IP (v6)", value: p6 + flag) }
-                if info.publicIPv4 == nil && info.publicIPv6 == nil {
-                    InfoRow(label: "Public IP", value: info.publicIPError ? "unavailable" : "looking up…")
-                }
-            }
+        PopoverCaption("Address") {
+            CaptionButton(symbol: "arrow.clockwise", name: "Refresh addresses",
+                          note: publicIPState) { reader.refresh() }
         }
+        if let v4 = info.localIPv4 {
+            StatRow(label: "Local IP", value: v4, help: info.localIPv6.map { "Local IPv6: \($0)" })
+        } else if let v6 = info.localIPv6 {
+            StatRow(label: "Local IP", value: v6)
+        }
+        if showPublicIP {
+            let flag = info.countryCode.map { " " + flagEmoji($0) } ?? ""
+            if let p4 = info.publicIPv4 { StatRow(label: "Public IP", value: p4 + flag) }
+            if let p6 = info.publicIPv6 { StatRow(label: "Public IP", value: p6 + flag) }
+        }
+    }
+
+    /// Why there is no public IP row, when the lookup is on and there is none.
+    private var publicIPState: String? {
+        guard showPublicIP, info.publicIPv4 == nil, info.publicIPv6 == nil else { return nil }
+        return info.publicIPError ? "Public IP: unavailable" : "Public IP: looking up…"
     }
 
     // MARK: Top processes
 
-    /// Who is actually using the link, below the addresses. Uses ProcessRow, which only the Disk
-    /// popover shares — icon, name, one right-aligned figure, and a right-click "Quit"
+    /// Who is actually using the link. The other tables' StatProcessRow, with a right-click "Quit"
     /// for rows that resolve to a running application.
     ///
-    /// The figure is download and upload combined; see ProcessNetworkRate for why one number. A VPN
+    /// Ranked by the larger of the two rates, then the smaller (see ProcessNetworkRates.rank). A VPN
     /// or proxy daemon carrying other processes' traffic appears as its own row and counts those bytes
     /// a second time — that is what nettop reports and the table does not second-guess it, so on a
     /// tunnelled machine expect the daemon at the top with roughly the sum of everything below it.
     @ViewBuilder
     private var processBlock: some View {
-        SectionCaption("TOP PROCESSES")
+        PopoverCaption("Top processes")
         if let status = info.processStatus {
-            Text(status)
-                .font(.caption2).foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-                .frame(maxWidth: .infinity, alignment: .leading)
+            ProcessTablePlaceholder(text: status)
         } else if info.topProcesses.isEmpty {
             // Every rate needs two samples, so the first sweep after the popover opens has nothing to
             // show yet; NetworkReader takes the second one ~0.3 s later, so this is brief.
             // Distinguished from the quiet-network case by NetworkReader, which fills in
             // processStatus once a measurement has actually happened.
-            Text("Measuring…")
-                .font(.caption2).foregroundStyle(.secondary)
-                .frame(maxWidth: .infinity, alignment: .leading)
+            ProcessTablePlaceholder(text: "Measuring…")
         } else {
-            VStack(spacing: 6) {
-                ProcessTableHeader(valueLabel: "Network")
-                ForEach(info.topProcesses) { p in
-                    ProcessRow(pid: p.pid, icon: p.icon, name: p.name, value: fmtRate(p.bytesPerSec))
-                }
+            StatProcessTableHeader(columns: [.color(NetworkPalette.download, name: "Download"),
+                                             .color(NetworkPalette.upload, name: "Upload")])
+            ForEach(info.topProcesses) { p in
+                StatProcessRow(pid: p.pid, icon: p.icon, name: p.name,
+                               figures: [.init(text: fmtNetworkRate(p.downloadPerSec), name: "Download"),
+                                         .init(text: fmtNetworkRate(p.uploadPerSec), name: "Upload")])
             }
         }
-    }
-
-    // MARK: Controls
-
-    @ViewBuilder
-    private var controls: some View {
-        Divider()
-        // No explicit onChange: NetworkReader re-reads this toggle on its ~1 Hz tick, so flipping it
-        // fetches (or clears) the public IP within a second while the popover is open.
-        Toggle("Show public IP (uses an online lookup)", isOn: $showPublicIP)
-            .font(.caption)
-            .toggleStyle(.switch)
-            .controlSize(.small)
     }
 }
 
 // MARK: - Small building blocks
 
-/// The prominent live-rate header at the top of the tab: two big numbers (Download in blue, Upload
-/// in red) with their unit and a colour-keyed label, matching the reference design.
-private struct NetRateHeader: View {
-    let downloadRate: Double
-    let uploadRate: Double
-    var body: some View {
-        HStack(spacing: 0) {
-            NetRatePillar(color: .blue, label: "Download", rate: downloadRate)
-            NetRatePillar(color: .red, label: "Upload", rate: uploadRate)
-        }
-        .padding(.top, 16)
-        .padding(.bottom, 20)
-    }
-}
-
-private struct NetRatePillar: View {
-    let color: Color
+/// One direction's live rate: an arrow tile, the figure and its unit in the direction's colour.
+private struct NetRate: View {
+    let symbol: String
     let label: String
     let rate: Double
-    var body: some View {
-        let parts = fmtRateParts(rate)
-        VStack(spacing: 5) {
-            // Fixed-width value (right-aligned) and unit (left-aligned) columns so the number/unit
-            // junction stays put as the rate changes — otherwise the centred content re-centres on
-            // every update and the whole block visibly jitters left/right. monospacedDigit keeps the
-            // digits themselves equal-width too.
-            HStack(alignment: .firstTextBaseline, spacing: 4) {
-                Text(parts.value)
-                    .font(.system(size: 26, weight: .regular))
-                    .monospacedDigit()
-                    .frame(width: 48, alignment: .trailing)
-                Text(parts.unit)
-                    .font(.system(size: 12))
-                    .foregroundStyle(.secondary)
-                    .frame(width: 36, alignment: .leading)
-            }
-            HStack(spacing: 5) {
-                RoundedRectangle(cornerRadius: 3).fill(color).frame(width: 10, height: 10)
-                Text(label).font(.system(size: 12)).foregroundStyle(.primary)
-            }
-        }
-        .frame(maxWidth: .infinity)
-    }
-}
-
-/// A green "UP" / red "DOWN" pill, matching the reference status chips.
-private struct NetStatusBadge: View {
-    let up: Bool
-    var body: some View {
-        Text(up ? "UP" : "DOWN")
-            .font(.system(size: 11, weight: .bold))
-            .foregroundStyle(.white)
-            .padding(.horizontal, 10)
-            .padding(.vertical, 2)
-            .background(RoundedRectangle(cornerRadius: 5).fill(up ? Color.green : Color.red))
-    }
-}
-
-private struct NetBadgeRow: View {
-    let label: String
-    let up: Bool
-    var body: some View {
-        HStack {
-            Text(label)
-            Spacer()
-            NetStatusBadge(up: up)
-        }
-        .font(.system(size: 12))
-    }
-}
-
-/// A throughput total row: a colour-keyed square (red = upload, blue = download), the label, and the
-/// cumulative session total. The live rate lives in NetRateHeader, not here.
-private struct NetTotalRow: View {
     let color: Color
-    let label: String
-    let value: String
+
     var body: some View {
-        HStack {
-            RoundedRectangle(cornerRadius: 2).fill(color).frame(width: 10, height: 10)
-            Text(label)
-            Spacer()
-            ValueText(value: value)
+        let parts = fmtNetworkRateParts(rate)
+        HStack(spacing: 8) {
+            Image(systemName: symbol).font(.system(size: 14, weight: .medium)).foregroundStyle(color)
+                .frame(width: 28, height: 28)
+                .background(RoundedRectangle(cornerRadius: 5).fill(color.opacity(0.18)))
+            VStack(alignment: .leading, spacing: 0) {
+                HStack(alignment: .firstTextBaseline, spacing: 4) {
+                    Text(parts.value).font(.system(size: 20, weight: .semibold)).monospacedDigit()
+                    Text(parts.unit).font(.system(size: 12, weight: .semibold))
+                }
+                .foregroundStyle(color)
+                .lineLimit(1)
+                Text(label).font(.system(size: 11)).foregroundStyle(.secondary)
+            }
+            // A fixed width, so the tile does not move as the figure gains and loses digits.
+            .frame(width: 88, alignment: .leading)
         }
-        .font(.system(size: 12))
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(label)
+        .accessibilityValue("\(parts.value) \(parts.unit)")
     }
 }
 
@@ -332,7 +266,7 @@ private struct NetDNSRow: View {
     let servers: [String]
     var body: some View {
         HStack(alignment: .top) {
-            Text("DNS Server")
+            Text("DNS Server:")
             Spacer()
             VStack(alignment: .trailing, spacing: 2) {
                 // Index-stable id: ServerAddresses can list the same resolver twice (VPN + base
@@ -342,6 +276,8 @@ private struct NetDNSRow: View {
                 }
             }
         }
-        .font(.system(size: 12))
+        .font(.system(size: 13))
+        .padding(.horizontal, 3)
+        .padding(.vertical, 3)
     }
 }

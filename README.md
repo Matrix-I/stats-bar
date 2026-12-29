@@ -94,13 +94,20 @@ Seven further menu-bar items are optional, each with its own popover:
   NVMe drive adds its SMART record: temperature, remaining endurance, lifetime totals, power cycles and
   hours, spare blocks and any critical warning. macOS reports disk use only for your own processes, so a
   system daemon such as Spotlight's indexer does not appear there.
-- **Network** — interface, addresses, DNS resolvers, Wi-Fi name and signal, public IP with country flag,
-  live throughput and session totals.
+- **Network** — live upload and download rates, connection state, latency and jitter, a history of both
+  directions and of the reachability checks, upload and download totals (kept across restarts until reset;
+  traffic while StatsBar is not running is not counted, nor is what moved across a change of network while
+  neither the menu-bar item, the popover nor the hub showed the rate, or since the last write when StatsBar
+  is killed), the interface with Wi-Fi name and
+  signal (the radio details and DNS resolvers behind its button), local address, public IP with country
+  flag, and the processes using the network. The local IPv6 address is in the tooltip of Local IP, and takes
+  its place when there is no IPv4 one. Whether the public IP is looked up is the hub's **Show public IP**
+  switch.
 - **Bluetooth** — connected accessories and their battery levels, including BLE devices that
   `system_profiler` does not report.
 
-The layout of the CPU, GPU and Memory popovers follows [Stats](https://github.com/exelban/stats) by Serhiy
-Mytrovtsiy; the code is StatsBar's own. In each, the button at the top left opens Activity Monitor and
+The layout of the CPU, GPU, Memory and Network popovers follows [Stats](https://github.com/exelban/stats)
+by Serhiy Mytrovtsiy; the code is StatsBar's own. In each, the button at the top left opens Activity Monitor and
 the one at the top right opens the hub, where Quit is. History is kept only while StatsBar runs. Each
 metric is sampled every second while its popover or the hub is open, more slowly otherwise, and not at
 all while both are closed and its menu-bar item is hidden, so the points are not evenly spaced in time.
@@ -135,10 +142,10 @@ sudo rm /Library/LaunchDaemons/local.statsbar.fanhelper.plist /Library/Privilege
 | Service | When | Why |
 |---|---|---|
 | `raw.githubusercontent.com`, `github.com` | every 6 hours, or on **Check for updates…**; the download when you accept an update | the Sparkle appcast and the new release |
-| `1.1.1.1` (Cloudflare; `2606:4700:4700::1111` if IPv4 gets no reply) | every few seconds while the Network popover is open | ping: latency, jitter, reachability |
+| `captive.apple.com` (Apple) | every second while the Network popover is open, and on Refresh there | an HTTPS `HEAD`: connection state, latency, jitter |
 | `api.ipify.org`, `api6.ipify.org`, `ipinfo.io` | while the Network popover is open: about every 5 minutes, sooner after a network change or a failure, and on Refresh | public IP and country flag |
 
-**Show public IP** in the Network popover turns the last row off, and **Automatically check for updates** in
+**Show public IP** in the hub turns the last row off, and **Automatically check for updates** in
 the hub stops the scheduled checks.
 
 ### Permissions it will ask for

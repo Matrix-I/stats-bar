@@ -21,6 +21,8 @@ enum WiFiStatus {
         var channelBand: String?
         var channelWidth: String?
         var txRate: Double?
+        /// The regulatory country the radio is set to, such as "CH".
+        var countryCode: String?
     }
 
     /// Reads the default Wi-Fi interface. Returns nil when the Mac has no Wi-Fi radio at all;
@@ -47,6 +49,8 @@ enum WiFiStatus {
 
         let tx = iface.transmitRate()
         if tx > 0 { r.txRate = tx }
+
+        r.countryCode = iface.countryCode()
 
         return r
     }

@@ -66,21 +66,13 @@ struct FormattingTests {
 
     @Test("no scaling formatter prints a figure its own unit rules out")
     func unitIsChosenAfterRounding() {
-        // One rule, three functions: the unit follows the value AS PRINTED. Each input here sits in the
+        // One rule for every scaling formatter: the unit follows the value AS PRINTED. Each input here sits in the
         // window where the raw value is below the promotion threshold but the printed one is not, and
         // each used to produce a reading the function's own rules forbid — "1024 MB" from a branch that
-        // stops at a gibibyte, "1000.0 KB" and "1000 B/s" from tables whose next unit begins at 1000.
+        // stops at a gibibyte, "1000.0 KB" from a table whose next unit begins at 1000.
         #expect(fmtProcessMemory(1_073_217_536) == "1.00 GB")   // 1023.5 MiB; was "1024 MB"
         #expect(fmtBytes(999_950) == "1.0 MB")                  // was "1000.0 KB"
         #expect(fmtBytes(999_999_999) == "1.0 GB")              // was "1000.0 MB"
-
-        let slowLink = fmtRateParts(999.6)
-        #expect(slowLink.value == "1")                          // was "1000"
-        #expect(slowLink.unit == "KB/s")                        // …of "B/s"
-
-        let fastLink = fmtRateParts(999_600)
-        #expect(fastLink.value == "1.0")                        // was "1000"
-        #expect(fastLink.unit == "MB/s")                        // …of "KB/s"
     }
 
     // MARK: fmtUptime — coarse, and singular/plural correct
@@ -128,7 +120,7 @@ struct FormattingTests {
         #expect(fmtMinutes(-90) == "0h 00m")
     }
 
-    // MARK: fmtRate / fmtRateParts — live throughput
+    // MARK: fmtRate — live throughput
 
     @Test("fmtRate appends /s and survives a negative rate")
     func fmtRateHandlesNegativeInput() {
@@ -139,20 +131,65 @@ struct FormattingTests {
         #expect(fmtRate(-1) == "0 bytes/s")
     }
 
-    @Test("fmtRateParts rounds whole up to KB/s and keeps a decimal for small MB/s", arguments: [
-        (0.0, "0", "B/s"),
-        (1500.0, "2", "KB/s"),               // KB/s rounds to whole
-        (1_500_000.0, "1.5", "MB/s"),        // small MB/s keeps one decimal…
-        (15_000_000.0, "15", "MB/s"),        // …but 10 MB/s and up doesn't
-        (9_999_999.0, "10.0", "MB/s"),       // just under the switch: one decimal, rendered "10.0"
-        (10_000_000.0, "10", "MB/s"),        // and exactly on it: whole. `value < 10`, not <=
-        (5_000_000_000_000.0, "5000", "GB/s"),   // no unit beyond GB/s exists, so it stops there
-        (-42.0, "0", "B/s"),                 // negative clamps instead of printing "-0"
+    // MARK: fmtNetworkRate — the Network popover, in Stats' format
+
+    // The bands are Stats', but its boundaries are moved down by half of the last digit printed, per
+    // this file's rule: Stats' own would print "1000 KB/s" at 999 500 B/s and "100.0 MB/s" at 99.95 MB/s.
+    @Test("fmtNetworkRate steps through Stats' bands and never prints a figure its band cannot have", arguments: [
+        (0.0, "0", "KB/s"),
+        (999.0, "0", "KB/s"),                    // below 1000 B/s nothing is shown
+        (999.999, "0", "KB/s"),
+        (1_000.0, "1", "KB/s"),
+        (999_499.0, "999", "KB/s"),
+        (999_500.0, "1.0", "MB/s"),              // "%.0f" of 999.5 would be "1000"
+        (999_999.0, "1.0", "MB/s"),
+        (1_000_000.0, "1.0", "MB/s"),
+        (99_949_999.0, "99.9", "MB/s"),
+        (99_950_000.0, "100", "MB/s"),           // "%.1f" of 99.95 would be "100.0"
+        (100_000_000.0, "100", "MB/s"),
+        (999_499_999.0, "999", "MB/s"),
+        (999_500_000.0, "1.0", "GB/s"),          // "%.0f" of 999.5 would be "1000"
+        (1_000_000_000.0, "1.0", "GB/s"),
+        (1_500_000_000_000.0, "1500.0", "GB/s"), // nothing above GB/s
+        (-1.0, "0", "KB/s"),
+        (-5_000_000.0, "0", "KB/s"),
+        (Double.nan, "0", "KB/s"),
+        (Double.infinity, "0", "KB/s"),
+        (-Double.infinity, "0", "KB/s"),
     ])
-    func fmtRatePartsSplit(rate: Double, value: String, unit: String) {
-        let parts = fmtRateParts(rate)
+    func networkRateBands(rate: Double, value: String, unit: String) {
+        let parts = fmtNetworkRateParts(rate)
         #expect(parts.value == value)
         #expect(parts.unit == unit)
+        #expect(fmtNetworkRate(rate) == "\(value) \(unit)")
+    }
+
+    // MARK: fmtInterface / fmtLinkSpeed — the Network popover's Interface block
+
+    @Test("the interface reads as its service with the BSD name and, on Wi-Fi, the country code", arguments: [
+        (String?("Wi-Fi"), String?("en7"), String?("ZZ"), "Wi-Fi (en7, ZZ)"),
+        ("Wi-Fi", "en7", nil, "Wi-Fi (en7)"),
+        ("Wi-Fi", "en7", "", "Wi-Fi (en7)"),
+        ("Office LAN", nil, nil, "Office LAN"),
+        (nil, "en7", "ZZ", "en7 (ZZ)"),
+        (nil, nil, "ZZ", "—"),
+    ])
+    func interfaceText(service: String?, bsd: String?, country: String?, expected: String) {
+        #expect(fmtInterface(service: service, bsd: bsd, countryCode: country) == expected)
+    }
+
+    @Test("a link speed is a whole number of Mbps, and no speed is no row", arguments: [
+        (Double?(866), String?("866Mbps")),
+        (1_200.6, "1201Mbps"),
+        (1_000, "1000Mbps"),
+        (0, nil),
+        (-1, nil),
+        (Double.nan, nil),
+        (Double.infinity, nil),
+        (nil, nil),
+    ])
+    func linkSpeedText(mbps: Double?, expected: String?) {
+        #expect(fmtLinkSpeed(mbps) == expected)
     }
 
     // MARK: displayVersion — dev builds show "dev", not a placeholder release number
