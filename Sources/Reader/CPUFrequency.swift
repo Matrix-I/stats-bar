@@ -1,10 +1,11 @@
 // CPUFrequency.swift — per-cluster CPU clock speed (MHz) from the private IOReport framework, the
 // only way to read real Apple-Silicon frequencies without sudo (powermetrics needs root).
 //
-// It subscribes ONCE to the "CPU Complex Performance States" channels, then each sample() diffs the
-// residency counters against the previous sample and hands the result to CPUFrequencyAverage (in Core,
-// where the arithmetic can be tested). The state index → MHz mapping comes from the
-// pmgr node's "voltage-states" tables (voltage-states1 = efficiency, voltage-states5 = performance),
+// It subscribes ONCE to the "CPU Complex Performance States" channels — or, on three-tier chips, to the
+// per-core group merged with the complex one — then each sample() diffs the residency counters against
+// the previous sample and hands the result to CPUFrequencyAverage (in Core, where the arithmetic can be
+// tested, and where it says which channel supplies which figure). The state index → MHz mapping comes
+// from the pmgr node's "voltage-states" tables (voltage-states1 = efficiency, voltage-states5 = performance),
 // where each 8-byte entry is (rawPeriod, voltage) little-endian and MHz = 65_536_000 / rawPeriod
 // (verified against the M1 Pro's known 600–2064 / 600–3228 MHz ranges).
 //
@@ -25,6 +26,8 @@ final class CPUFrequency {
     private typealias StateGetCount = @convention(c) (CFDictionary) -> Int32
     private typealias StateGetNameForIndex = @convention(c) (CFDictionary, Int32) -> Unmanaged<CFString>?
     private typealias StateGetResidency = @convention(c) (CFDictionary, Int32) -> Int64
+    /// Appends the second channel set to the first, so one subscription samples both.
+    private typealias MergeChannels = @convention(c) (CFMutableDictionary, CFMutableDictionary, UnsafeMutablePointer<Unmanaged<CFError>?>?) -> Int32
 
     private var createSamples: IOReportLibrary.CreateSamples?
     private var createDelta: IOReportLibrary.CreateSamplesDelta?
@@ -59,7 +62,8 @@ final class CPUFrequency {
         else { return }
 
         // Per-core group only when it distinguishes a middle tier ("MCPU"); otherwise the original
-        // per-cluster group, whose behaviour on two-tier chips is unchanged.
+        // per-cluster group, whose behaviour on two-tier chips is unchanged. The per-core group needs the
+        // per-cluster one beside it for the clock the performance complex actually ran at.
         var group = "CPU Complex Performance States"
         if let cores = io.copyChannels("CPU Stats" as CFString, "CPU Core Performance States" as CFString, 0, 0, 0)?.takeRetainedValue() {
             var hasMiddle = false
@@ -70,6 +74,14 @@ final class CPUFrequency {
             if hasMiddle { group = "CPU Core Performance States"; perCore = true }
         }
         guard let ch = io.copyChannels("CPU Stats" as CFString, group as CFString, 0, 0, 0)?.takeRetainedValue() else { return }
+        // Optional: without the symbol or the group, the core channels alone still give a reading.
+        if perCore,
+           let merge = io.symbol("IOReportMergeChannels", as: MergeChannels.self),
+           let complexes = io.copyChannels("CPU Stats" as CFString, "CPU Complex Performance States" as CFString, 0, 0, 0)?.takeRetainedValue() {
+            // The status is dropped on purpose: a failed merge leaves the core channels in place, so the
+            // old figures stay.
+            _ = merge(ch, complexes, nil)
+        }
         var subbedRaw: Unmanaged<CFMutableDictionary>?
         guard let sub = io.createSubscription(nil, ch, &subbedRaw, 0, nil)?.takeRetainedValue() else { return }
 
