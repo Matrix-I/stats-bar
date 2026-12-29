@@ -37,9 +37,9 @@ struct CPULoad: Equatable {
     /// Average busy % of the "Super" cores (M5 Pro/Max, M6…): the top tier above performance. nil on chips without one.
     var superPercent: Double? = nil
 
-    /// Busy % of every logical core, in host_processor_info order — efficiency cores at the low indices,
-    /// performance cores after them (CPUReader's header records how that was verified). Empty until the
-    /// first delta. The cluster averages above are reduced from this, so it costs no extra sampling.
+    /// Busy % of every logical core, in host_processor_info order, which is grouped by tier:
+    /// `CPUClusters.coreIndices(of:)` says which indices are whose. Empty until the first delta. The
+    /// cluster averages above are reduced from this, so it costs no extra sampling.
     var perCoreBusy: [Double] = []
 
     /// The figure shown in the usage ring and the menu bar: everything that isn't idle.
@@ -81,21 +81,20 @@ struct CPULoad: Equatable {
             out.idlePercent = sumIdle / sumTotal * 100
         }
 
-        // Efficiency cores occupy [0, efficiencyCores); performance cores follow. Both guards are
-        // against a chip whose sysctl cluster counts don't add up to the cores actually enumerated —
-        // slicing past the end would trap rather than merely mislead.
-        if efficiencyCores > 0, efficiencyCores <= current.count {
-            out.efficiencyPercent = perCore[0..<efficiencyCores].reduce(0, +) / Double(efficiencyCores)
+        // Which indices belong to which tier is CPUClusters' to say, so that these averages and the
+        // per-core colours cannot disagree. The bounds check is against a chip whose sysctl cluster
+        // counts don't add up to the cores actually enumerated — slicing past the end would trap
+        // rather than merely mislead.
+        let clusters = CPUClusters(efficiency: efficiencyCores, performance: performanceCores,
+                                   superCores: superCores)
+        func average(of tier: CPUClusters.Tier) -> Double? {
+            let cores = clusters.coreIndices(of: tier)
+            guard !cores.isEmpty, cores.upperBound <= perCore.count else { return nil }
+            return perCore[cores].reduce(0, +) / Double(cores.count)
         }
-        if performanceCores > 0, efficiencyCores + performanceCores <= current.count {
-            out.performancePercent = perCore[efficiencyCores..<(efficiencyCores + performanceCores)]
-                .reduce(0, +) / Double(performanceCores)
-        }
-        // Super cores (when present) come last: efficiency, then performance, then super.
-        let base = efficiencyCores + performanceCores
-        if superCores > 0, base + superCores <= current.count {
-            out.superPercent = perCore[base..<(base + superCores)].reduce(0, +) / Double(superCores)
-        }
+        out.efficiencyPercent = average(of: .efficiency)
+        out.performancePercent = average(of: .performance)
+        out.superPercent = average(of: .superCore)
         return out
     }
 }

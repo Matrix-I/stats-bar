@@ -275,8 +275,8 @@ struct CPUDetailView: View {
         }
     }
 
-    /// Efficiency cores are the low indices, performance cores follow — see CPUReader's header for how
-    /// that ordering was confirmed. A chip that reports no cluster split (Intel) gets one flat colour
+    /// Which indices belong to which cluster is CPUClusters' to say, since that order is not the
+    /// speed order. A chip that reports no cluster split (Intel) gets one flat colour
     /// rather than a misleading teal/purple division.
     private func coreColor(_ idx: Int) -> Color {
         switch info.clusters.tier(ofCore: idx) {
