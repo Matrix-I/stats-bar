@@ -50,7 +50,11 @@ final class CPUReader: ObservableObject {
     // re-running ps. cachedTop is touched on the main thread only.
     private var cachedTop: [ProcessSample] = []
     private lazy var topRead = ThrottledBackgroundValue<[ProcessSample]>(label: "CPUReader.top", every: 1)
-    nonisolated private static let topCount = 6
+    nonisolated private static let topCount = 8
+
+    /// Held across ticks rather than rebuilt from `info`, so a tick with nothing to compare against
+    /// adds no point instead of a false zero.
+    private var history = UsageHistory(capacity: UsageHistory.standardCapacity)
 
     private static let idleInterval: TimeInterval = 2   // menu-bar % only
     private static let activeInterval: TimeInterval = 1 // live readout while the popover or hub is open
@@ -151,7 +155,7 @@ final class CPUReader: ObservableObject {
         out.uptimeSeconds = Sysctl.uptime()
         out.thermalState = ProcessInfo.processInfo.thermalState
         out.lowPowerMode = ProcessInfo.processInfo.isLowPowerModeEnabled
-        out.loadAverage = Self.loadAverage(cores: cur.count)
+        out.loadAverages = Self.loadAverages(cores: cur.count)
 
         // The delta arithmetic lives in CPULoad (Sources/Core), where it is unit-tested. A nil result
         // means the two samples weren't comparable, and leaving `out.load` at its defaults is what the
@@ -162,12 +166,14 @@ final class CPUReader: ObservableObject {
                                       performanceCores: clusters.performance,
                                       superCores: clusters.superCores) {
             out.load = load
+            history.append(load.usagePercent, atNanoseconds: DispatchTime.now().uptimeNanoseconds)
         }
+        out.history = history
         prevTicks = cur
 
         // Temperature only matters inside the popover — skip the SMC reads while it's closed. One
-        // reading per die zone, kept in key order so the CORE TEMPERATURES cells stay put between
-        // ticks instead of reshuffling as zones overtake each other.
+        // reading per die zone, kept in key order so the figures in the core columns' tooltips stay with
+        // their columns between ticks instead of reshuffling as zones overtake each other.
         if audience.wantsDetail, !tempKeys.isEmpty {
             let vals = tempKeys.compactMap { smc.readFloat($0) }.filter { $0 > 0 && $0 < 130 }
             if !vals.isEmpty {
@@ -228,15 +234,13 @@ final class CPUReader: ObservableObject {
         return result
     }
 
-    /// The 1/5/15-minute load averages, divided by the logical core count (see CPUInfo.loadAverage
-    /// for why normalising is not optional). Uses getloadavg(3) rather than sysctl "vm.loadavg" —
-    /// that name returns a `loadavg` struct, so reading it through Sysctl.int would silently decode
-    /// the wrong bytes.
-    nonisolated private static func loadAverage(cores: Int) -> [Double] {
-        guard cores > 0 else { return [] }
+    /// The 1/5/15-minute load averages. Uses getloadavg(3) rather than sysctl "vm.loadavg" — that name
+    /// returns a `loadavg` struct, so reading it through Sysctl.int would silently decode the wrong
+    /// bytes.
+    nonisolated private static func loadAverages(cores: Int) -> LoadAverages? {
         var raw = [Double](repeating: 0, count: 3)
-        guard getloadavg(&raw, 3) == 3 else { return [] }
-        return raw.map { $0 / Double(cores) }
+        guard getloadavg(&raw, 3) == 3 else { return nil }
+        return LoadAverages(raw: raw, cores: cores)
     }
 
     // MARK: - Sampling

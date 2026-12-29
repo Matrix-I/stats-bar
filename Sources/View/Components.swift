@@ -59,10 +59,10 @@ struct SectionCaption<Trailing: View>: View {
 }
 
 /// A circular gauge: a faint full-circle track with one or more coloured arcs starting at 12
-/// o'clock and running clockwise, plus arbitrary centre content. The CPU panel uses it for the
-/// temperature ring (one arc) and the usage ring (a red System arc followed by a blue User arc,
-/// tying the ring to the coloured DETAIL rows below). Segment values are fractions of the full
-/// circle (0…1) and are laid down cumulatively.
+/// o'clock and running clockwise, plus arbitrary centre content. The CPU popover's usage ring is built
+/// on it (a red System arc followed by a blue User arc, tying the ring to the coloured Details rows
+/// below), as are the rings of the GPU, memory and Disk panels. Segment values are fractions of the
+/// full circle (0…1) and are laid down cumulatively.
 struct RingGauge<Center: View>: View {
     struct Segment { let value: Double; let color: Color }
 
@@ -257,59 +257,54 @@ struct ProcessTableHeader: View {
     }
 }
 
-/// The USAGE HISTORY panel: a filled area chart of recent readings on a faint rounded plate, newest
-/// at the right edge. The geometry is not computed here — UsageHistory.plotPoints owns it, and the
-/// header of that file argues why (a chart drawn wrong looks like a design choice, so its arithmetic
-/// has to be somewhere a test can reach it).
+/// A filled area chart of recent readings, newest at the right edge. The geometry is not computed here —
+/// UsageHistory.plotPoints owns it, and the header of that file argues why (a chart drawn wrong looks
+/// like a design choice, so its arithmetic has to be somewhere a test can reach it).
 ///
-/// A series shorter than two points draws the plate alone. That is not an edge case to tolerate but
-/// the normal first second after launch, and a single point has no line to stroke and no area to
-/// close; drawing the empty plate says "collecting" without the chart lurching as the second sample
-/// lands.
+/// A series shorter than two points draws nothing, which is the normal first second after launch: a
+/// single point has no line to stroke and no area to close.
 struct HistoryChart: View {
     /// The chart's name, spoken only. VoiceOver hears one summary, not the individual samples.
     let label: String
     let history: UsageHistory
     let color: Color
-    /// Top of the y axis, in the samples' own units. Percentages are the only current caller, hence
-    /// the default, but the axis is a parameter so a future byte-rate series doesn't have to
-    /// pre-scale itself into one.
+    /// Top of the y axis, in the samples' own units.
     var maximum: Double = 100
-    var height: CGFloat = 52
+    var height: CGFloat = 90
+    /// How VoiceOver reads a sample.
+    var format: (Double) -> String = { "\(roundedInt($0))%" }
 
     var body: some View {
         GeometryReader { geo in
             let points = history.plotPoints(width: geo.size.width, height: geo.size.height,
                                             maximum: maximum)
-            ZStack {
-                RoundedRectangle(cornerRadius: 6).fill(Color.primary.opacity(0.07))
-                if points.count > 1 {
-                    area(points, in: geo.size).fill(color.opacity(0.35))
-                    line(points).stroke(color, style: StrokeStyle(lineWidth: 1.4, lineJoin: .round))
-                }
+            if points.count > 1 {
+                chartArea(points, baseline: geo.size.height)
+                    .fill(LinearGradient(colors: [color, color.opacity(0.5)], startPoint: .top, endPoint: .bottom))
+                chartLine(points).stroke(color, style: StrokeStyle(lineWidth: 1, lineJoin: .round))
             }
         }
         .frame(height: height)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(label)
-        .accessibilityValue(history.spokenSummary)
+        .accessibilityValue(history.spokenSummary(format: format))
     }
+}
 
-    private func line(_ points: [CGPoint]) -> Path {
-        var path = Path()
-        path.move(to: points[0])
-        for p in points.dropFirst() { path.addLine(to: p) }
-        return path
-    }
+func chartLine(_ points: [CGPoint]) -> Path {
+    var path = Path()
+    path.addLines(points)
+    return path
+}
 
-    /// The same polyline closed down to the baseline, so the fill sits under the curve. Closing via
-    /// the two bottom corners of the *plotted span* rather than of the whole plate is what keeps a
-    /// half-full window from painting a block across the empty left half.
-    private func area(_ points: [CGPoint], in size: CGSize) -> Path {
-        var path = line(points)
-        path.addLine(to: CGPoint(x: points[points.count - 1].x, y: size.height))
-        path.addLine(to: CGPoint(x: points[0].x, y: size.height))
-        path.closeSubpath()
-        return path
-    }
+/// The same polyline closed to `baseline`, so the fill sits between the two. Closing at the ends of the
+/// *plotted span* rather than of the whole chart is what keeps a half-full window from painting a block
+/// across the empty left half.
+func chartArea(_ points: [CGPoint], baseline: CGFloat) -> Path {
+    guard let first = points.first, let last = points.last else { return Path() }
+    var path = chartLine(points)
+    path.addLine(to: CGPoint(x: last.x, y: baseline))
+    path.addLine(to: CGPoint(x: first.x, y: baseline))
+    path.closeSubpath()
+    return path
 }

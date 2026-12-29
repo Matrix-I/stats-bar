@@ -53,11 +53,12 @@ struct CPUInfo {
     // Whether macOS Low Power Mode is on. Also drives CPUReader's idle poll cadence.
     var lowPowerMode = false
 
-    // 1-, 5- and 15-minute load averages, ALREADY divided by the logical core count. Normalised on
-    // purpose: a raw 8.0 is full utilisation on an 8-core and 2× oversubscription on a 4-core, so the
-    // unnormalised number reads like an alarm on one machine and a shrug on another. Empty when the
+    // 1-, 5- and 15-minute load averages, raw and per core (see LoadAverages for why both). nil when the
     // kernel doesn't answer.
-    var loadAverage: [Double] = []
+    var loadAverages: LoadAverages? = nil
+
+    // Recent usage readings, oldest first, for the chart. The reader keeps its own copy across ticks.
+    var history = UsageHistory(capacity: UsageHistory.standardCapacity)
 
     // The heaviest CPU consumers right now (from `ps`, refreshed a little slower than the load).
     var topProcesses: [ProcessSample] = []

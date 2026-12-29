@@ -257,12 +257,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         // Network → Disk → Memory → GPU → CPU → Battery → Main). Each pairs its reader-typed detail
         // view with the glyph builder refreshLabels rebuilds each tick; the Bluetooth glyph is static,
         // so it's passed as a one-shot image with no live builder.
+        let actions = PopoverActions(
+            openHub: { [weak self] in
+                guard let self else { return }
+                self.present(self.controlCenterPopover, from: self.controlCenterSegment)
+            },
+            close: { [weak self] in self?.closeAll() })
         addMetric(.battery, key: "showBatteryItem",
                   root: BatteryDetailView(reader: batteryReader, iosReader: iosReader, androidReader: androidReader,
                                           fanController: fanController),
                   glyph: { [weak self] in self?.batteryGlyph() })
         addMetric(.cpu, key: "showCPUItem",
-                  root: CPUDetailView(reader: cpuReader),
+                  root: CPUDetailView(reader: cpuReader, actions: actions),
                   glyph: { [weak self] in self.map { s in
                       let pct = roundedInt(s.cpuReader.info.usagePercent)
                       return ("\(pct)", { symbolPercentMenuBarImage(symbol: "cpu", percent: pct) })

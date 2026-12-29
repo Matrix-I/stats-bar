@@ -13,6 +13,15 @@ import Foundation
 import CoreGraphics
 
 struct UsageHistory: Equatable {
+    /// The window every popover chart uses: three minutes at the 1 Hz cadence of an open panel, and
+    /// longer than that while it is closed and the readers slow down.
+    static let standardCapacity = 180
+
+    /// Two readings closer together than this are one moment. Opening a popover re-reads at once,
+    /// milliseconds after the last tick, and a CPU share diffed over a few milliseconds is mostly
+    /// rounding: it comes out as 0 or 100 and would leave a spike in the chart on every open.
+    static let minimumSpacing: Double = 0.5
+
     /// How many samples are kept. Deliberately a count of SAMPLES and not a duration: the reader
     /// feeding this slows down when nobody has the popover open, so the window is a fixed number of
     /// readings whose spacing varies. That is also why the chart carries no time axis — labelling one
@@ -39,11 +48,31 @@ struct UsageHistory: Equatable {
         if samples.count > capacity { samples.removeFirst(samples.count - capacity) }
     }
 
-    /// The chart in one sentence, for VoiceOver. The samples are percentages, as every caller's are.
-    var spokenSummary: String {
+    private var lastAppend: UInt64?
+
+    /// `append`, unless the previous accepted reading was less than `minimumSpacing` seconds ago.
+    /// `now` is DispatchTime.uptimeNanoseconds; a reading that is not newer is refused as well, since
+    /// unsigned subtraction the other way round would trap.
+    mutating func append(_ value: Double, atNanoseconds now: UInt64) {
+        guard value.isFinite else { return }
+        if let last = lastAppend {
+            guard now > last, Double(now - last) / 1_000_000_000 >= Self.minimumSpacing else { return }
+        }
+        lastAppend = now
+        append(value)
+    }
+
+    /// Top of the y axis for a series with no natural maximum, such as a byte rate.
+    var peak: Double { samples.max() ?? 0 }
+
+    /// The chart in one sentence, for VoiceOver, for a series of percentages.
+    var spokenSummary: String { spokenSummary { "\(roundedInt($0))%" } }
+
+    /// The same sentence with the figures written by `format`, for a series in other units.
+    func spokenSummary(format: (Double) -> String) -> String {
         guard let latest = samples.last, let highest = samples.max() else { return "no readings yet" }
         let average = samples.reduce(0, +) / Double(samples.count)
-        return "latest \(roundedInt(latest))%, average \(roundedInt(average))%, highest \(roundedInt(highest))%"
+        return "latest \(format(latest)), average \(format(average)), highest \(format(highest))"
     }
 
     /// The samples as points in a `width` × `height` box, newest at the right edge and y measured
