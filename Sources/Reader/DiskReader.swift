@@ -84,7 +84,8 @@ final class DiskReader: ObservableObject {
         else { poll.stop() }
     }
 
-    /// The Refresh buttons: the slow reads run now instead of waiting out their throttle.
+    /// For init and the Control Center's Refresh: the capacity is read now instead of waiting out its
+    /// throttle. The health log is not, since neither caller has the Disk popover open.
     func refresh() { read(force: true) }
 
     private func tick() { read(force: false) }

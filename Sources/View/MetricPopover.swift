@@ -2,7 +2,8 @@
 // layout follows Stats (github.com/exelban/stats), at the user's request: its sizes, order and default
 // colours, written from scratch here. None of its code is used.
 //
-// Battery, Bluetooth and Disk keep their own look and the older parts in Components.swift.
+// Battery, Bluetooth and Disk keep their own look and the older parts in Components.swift; Disk takes only
+// the header from here.
 
 import SwiftUI
 import AppKit
@@ -58,7 +59,7 @@ struct MetricPopover<Content: View>: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            header
+            PopoverHeader(title: title, activityMonitorTab: activityMonitorTab, actions: actions)
             if contentHeight > maxContentHeight {
                 // No indicator: the content has exactly this width, and a legacy scroller ("always show
                 // scroll bars") takes 16 pt of it. Switching to overlay scrollers after the fact, with
@@ -87,8 +88,17 @@ struct MetricPopover<Content: View>: View {
                 Color.clear.preference(key: PopoverContentHeight.self, value: $0.size.height)
             })
     }
+}
 
-    private var header: some View {
+/// The title between the Activity Monitor and Control Center buttons. On its own, not part of
+/// MetricPopover, because the Disk popover has its own frame and the same header.
+struct PopoverHeader: View {
+    let title: String
+    /// Activity Monitor's tab for this metric, or nil when it has none.
+    let activityMonitorTab: Int?
+    let actions: PopoverActions
+
+    var body: some View {
         HStack {
             iconButton("chart.bar.fill", "Open Activity Monitor") {
                 // Nothing else would: the popovers close on a click elsewhere, not when another app comes
