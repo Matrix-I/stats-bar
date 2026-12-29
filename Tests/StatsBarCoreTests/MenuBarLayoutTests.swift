@@ -169,3 +169,32 @@ struct MenuBarStatusItemHitTests {
         #expect(!isOnStatusItem(CGPoint(x: 1300, y: 1065), itemWindow: nil))
     }
 }
+
+/// A click on the item is left alone only if the button's action really receives it. When it does
+/// not and the monitor still ignores the click, the popover cannot be dismissed there.
+@Suite("MenuBarButtonActionClick")
+struct MenuBarButtonActionClickTests {
+    private let window = CGRect(x: 1103, y: 1050, width: 417, height: 30)
+    private let onItem = CGPoint(x: 1300, y: 1071)
+
+    @Test("A plain click on the item is left to the action")
+    func plainClick() {
+        #expect(isLeftToButtonAction(onItem, itemWindow: window, commandOrControl: false, menuBarHidden: false))
+    }
+
+    @Test("Command and Control clicks never reach the action, so they dismiss")
+    func modifiedClick() {
+        #expect(!isLeftToButtonAction(onItem, itemWindow: window, commandOrControl: true, menuBarHidden: false))
+    }
+
+    @Test("With the menu bar hidden the item is not there, though its window keeps the same frame")
+    func hiddenBar() {
+        #expect(!isLeftToButtonAction(onItem, itemWindow: window, commandOrControl: false, menuBarHidden: true))
+    }
+
+    @Test("A plain click elsewhere dismisses")
+    func elsewhere() {
+        #expect(!isLeftToButtonAction(CGPoint(x: 1300, y: 500), itemWindow: window,
+                                      commandOrControl: false, menuBarHidden: false))
+    }
+}

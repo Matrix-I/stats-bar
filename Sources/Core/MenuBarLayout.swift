@@ -74,6 +74,15 @@ func isOnStatusItem(_ click: CGPoint, itemWindow: CGRect?) -> Bool {
     return NSMouseInRect(click, itemWindow, false)
 }
 
+/// Whether the outside-click monitor must leave this click to the button's action. Being on the item
+/// is not enough, as measured on macOS 27.3.1: a Command or Control click there never reaches the
+/// action, and with the menu bar hidden outright the window keeps its frame while nothing of the item
+/// is on screen. Ignoring either would leave a popover that the click used to dismiss.
+func isLeftToButtonAction(_ click: CGPoint, itemWindow: CGRect?,
+                          commandOrControl: Bool, menuBarHidden: Bool) -> Bool {
+    !commandOrControl && !menuBarHidden && isOnStatusItem(click, itemWindow: itemWindow)
+}
+
 /// Computes contiguous horizontal frames for all visible metric segments followed by the rightmost
 /// `main` segment. Negative widths or padding are clamped to zero so a malformed glyph cannot
 /// overlap a neighbour or push a metric past `main`.
