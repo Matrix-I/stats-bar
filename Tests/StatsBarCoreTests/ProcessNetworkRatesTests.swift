@@ -191,6 +191,18 @@ struct ProcessNetworkRatesTests {
         #expect(out.map(\.pid) == [1])
     }
 
+    @Test("asked to include idle processes, it lists them at zero below every one that moved something")
+    func idleProcessRanksLast() {
+        // The idle one has the lower pid, so only the rate can put it second.
+        var rates = ProcessNetworkRates()
+        rates.update(with: [sample(2, in: 500, out: 500), sample(1, "idle", in: 10, out: 10)],
+                     atNanoseconds: second, includingIdle: true)
+        let out = rates.update(with: [sample(2, in: 900, out: 500), sample(1, "idle", in: 10, out: 10)],
+                               atNanoseconds: 2 * second, includingIdle: true)
+        #expect(out.map(\.pid) == [2, 1])
+        #expect(out.map(\.totalPerSec) == [400, 0])
+    }
+
     @Test("rows are ranked by download and upload combined, highest first")
     func rankedByCombinedRate() {
         var rates = ProcessNetworkRates()
@@ -213,6 +225,30 @@ struct ProcessNetworkRatesTests {
         let out = rates.update(with: [sample(9, "a", in: 100, out: 0), sample(4, "b", in: 100, out: 0)],
                                atNanoseconds: 2 * second)
         #expect(out.map(\.pid) == [4, 9])
+    }
+
+    /// Four processes on which the two orders disagree everywhere: by sum it is 1, 4, 2, 3.
+    private func rankingCase(byLargerRate: Bool) -> [Int] {
+        var rates = ProcessNetworkRates()
+        rates.update(with: (1...4).map { sample($0, in: 0, out: 0) }, atNanoseconds: second)
+        let moved = [sample(1, in: 600, out: 600),      // larger 600,  sum 1200
+                     sample(2, in: 0, out: 1_000),      // larger 1000, smaller 0
+                     sample(3, in: 1_000, out: 0),      // larger 1000, smaller 0
+                     sample(4, in: 100, out: 1_000)]    // larger 1000, smaller 100
+        let out = byLargerRate
+            ? rates.update(with: moved, atNanoseconds: 2 * second, rankingByLargerRate: true)
+            : rates.update(with: moved, atNanoseconds: 2 * second)
+        return out.map(\.pid)
+    }
+
+    @Test("on request rows are ranked by the larger rate, then the smaller, then the pid, as in Stats")
+    func rankedByLargerRate() {
+        #expect(rankingCase(byLargerRate: true) == [4, 2, 3, 1])
+    }
+
+    @Test("unless asked, the order stays the combined rate, which the Disk table uses")
+    func diskOrderIsTheCombinedRate() {
+        #expect(rankingCase(byLargerRate: false) == [1, 4, 2, 3])
     }
 
     // MARK: Does the next sweep only prime?

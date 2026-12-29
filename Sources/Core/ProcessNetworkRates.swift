@@ -32,9 +32,8 @@ struct ProcessNetworkRate: Equatable, Identifiable {
     var bytesOutPerSec: Double
 
     var id: Int { pid }
-    /// What the table ranks on. Download and upload are one figure here because the question the
-    /// table answers is "which process is using the link", and a process saturating it upward is as
-    /// much the answer as one saturating it downward.
+    /// What the Disk table ranks on: reads and writes are one figure there, because the question it
+    /// answers is "which process is using the disk". The Network table ranks as Stats does (see `rank`).
     var totalPerSec: Double { bytesInPerSec + bytesOutPerSec }
 }
 
@@ -59,9 +58,9 @@ struct ProcessNetworkRates {
     private(set) var rates: [ProcessNetworkRate] = []
 
     /// Whether the rates in force came from a measurement since the last (re-)prime. An empty `rates`
-    /// is ambiguous on its own — processes that moved nothing are not rows, so a quiet machine and a
-    /// tracker that has only just (re-)primed both come out empty — and the view says different
-    /// things about the two. Without this the idle case reads "Measuring…" forever.
+    /// is ambiguous on its own — unless asked for, processes that moved nothing are not rows, so a quiet
+    /// machine and a tracker that has only just (re-)primed both come out empty — and the view says
+    /// different things about the two. Without this the idle case reads "Measuring…" forever.
     private(set) var hasMeasured = false
 
     init() {}
@@ -99,8 +98,16 @@ struct ProcessNetworkRates {
     ///
     /// `now` is a monotonic clock reading (DispatchTime.uptimeNanoseconds), so it cannot go backwards
     /// across a clock adjustment the way a wall clock can.
+    ///
+    /// `includingIdle` keeps a process that moved nothing as a row at zero, as Stats does for the network:
+    /// the ranking puts it below every one that did, and the table keeps its height instead of changing it
+    /// every second. Off for the Disk table, which lists only who is using the disk.
+    ///
+    /// `rankingByLargerRate` is the Network table's order, off for the same reason: see `rank`.
     @discardableResult
-    mutating func update(with samples: [ProcessNetworkSample], atNanoseconds now: UInt64) -> [ProcessNetworkRate] {
+    mutating func update(with samples: [ProcessNetworkSample], atNanoseconds now: UInt64,
+                         includingIdle: Bool = false,
+                         rankingByLargerRate: Bool = false) -> [ProcessNetworkRate] {
         defer { prime(with: samples, at: now) }
 
         guard let last = lastSampleNanos else { return [] }   // first sweep: nothing to measure against
@@ -111,7 +118,7 @@ struct ProcessNetworkRates {
             rates = []
             // Re-priming throws the measurement away, so the empty table that follows means "not
             // measured yet" again, not "measured and quiet". Left true from an earlier session, it
-            // showed "No process is moving data" for the second the new baseline takes.
+            // showed the empty-table message for the second the new baseline takes.
             hasMeasured = false
             return rates
         }
@@ -130,12 +137,12 @@ struct ProcessNetworkRates {
                   sample.bytesOut >= before.bytesOut else { continue }
             let deltaIn = Double(sample.bytesIn - before.bytesIn)
             let deltaOut = Double(sample.bytesOut - before.bytesOut)
-            guard deltaIn > 0 || deltaOut > 0 else { continue }   // idle processes are not table rows
+            guard includingIdle || deltaIn > 0 || deltaOut > 0 else { continue }
             measured.append(ProcessNetworkRate(pid: sample.pid, command: sample.command,
                                                bytesInPerSec: deltaIn / elapsed,
                                                bytesOutPerSec: deltaOut / elapsed))
         }
-        rates = Self.rank(measured)
+        rates = Self.rank(measured, byLargerRate: rankingByLargerRate)
         return rates
     }
 
@@ -147,12 +154,21 @@ struct ProcessNetworkRates {
         self = ProcessNetworkRates()
     }
 
-    /// Highest combined rate first, with the pid breaking ties so the order is total rather than
-    /// merely sorted — two idle-but-equal rows must not swap places between ticks and make the table
-    /// flicker, and a test cannot pin an order that depends on the input's arrangement.
-    static func rank(_ rates: [ProcessNetworkRate]) -> [ProcessNetworkRate] {
-        rates.sorted {
-            $0.totalPerSec != $1.totalPerSec ? $0.totalPerSec > $1.totalPerSec : $0.pid < $1.pid
+    /// Highest first, with the pid breaking ties so the order is total rather than merely sorted — two
+    /// idle-but-equal rows must not swap places between ticks and make the table flicker, and a test
+    /// cannot pin an order that depends on the input's arrangement.
+    ///
+    /// By the combined rate, or with `byLargerRate` as Stats orders the network: the larger of the two
+    /// rates, then the smaller. A process saturating the link in one direction then stands above one
+    /// moving less each way, however the sums compare.
+    static func rank(_ rates: [ProcessNetworkRate], byLargerRate: Bool) -> [ProcessNetworkRate] {
+        func key(_ rate: ProcessNetworkRate) -> (Double, Double) {
+            guard byLargerRate else { return (rate.totalPerSec, 0) }
+            return (max(rate.bytesInPerSec, rate.bytesOutPerSec), min(rate.bytesInPerSec, rate.bytesOutPerSec))
+        }
+        return rates.sorted {
+            let (first, second) = (key($0), key($1))
+            return first != second ? first > second : $0.pid < $1.pid
         }
     }
 

@@ -1,9 +1,9 @@
 // NetworkProbePolicy.swift — whether the Network reader may send something off the machine right now:
-// the latency ping, and the public-IP lookup that tells two third-party services this Mac's address.
+// the reachability probe, and the public-IP lookup that tells two third-party services this Mac's address.
 //
 // These were two `force:` calls inside NetworkReader.refresh(), which ran on every popover open and,
 // through the Control Center forwarding visibility to every reader, on every hub open too. The forcing
-// skipped the 5-minute limit, so each open sent three requests and a ping burst, the hub's for values it
+// skipped the 5-minute limit, so each open sent three requests and a probe, the hub's for values it
 // does not even show. Nothing there was reachable by a test.
 
 import Foundation
@@ -115,7 +115,10 @@ struct NetworkProbePolicy {
         case clear
     }
 
-    var pingInterval: TimeInterval = 3
+    var probeInterval: TimeInterval = 1
+    /// How early a probe may go. The 1 Hz timer that asks does not fire exactly a second apart, and a
+    /// strict limit would skip every tick that came a moment early.
+    var probeSlack: TimeInterval = 0.1
     var publicIPInterval: TimeInterval = 300
     /// Least time between two requests when the second is due to a changed identity: a flapping VPN or
     /// a link that shows its resolver before its address would otherwise ask at every step.
@@ -128,9 +131,9 @@ struct NetworkProbePolicy {
     /// `sinceLast` is nil when nothing has been sent yet. `force` is the popover's Refresh button: it
     /// skips the age limits, never the need for the Network popover. On another network than the last
     /// request's, the public-IP lookup waits only the change gap; offline, nothing is due.
-    func pingDue(popoverOpen: Bool, sinceLast: TimeInterval?, force: Bool) -> Bool {
+    func probeDue(popoverOpen: Bool, sinceLast: TimeInterval?, force: Bool) -> Bool {
         guard popoverOpen else { return false }
-        return force || (sinceLast.map { $0 >= pingInterval } ?? true)
+        return force || (sinceLast.map { $0 >= probeInterval - probeSlack } ?? true)
     }
 
     func publicIP(popoverOpen: Bool, enabled: Bool, lookup: PublicIPLookup, sinceLast: TimeInterval?,

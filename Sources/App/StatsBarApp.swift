@@ -208,6 +208,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
 
     func applicationWillTerminate(_ notification: Notification) {
         fanController.restoreAutoBeforeExit()
+        networkReader.flushTotals()
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -292,7 +293,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
                       return (item.key, item.render)
                   } })
         addMetric(.network, key: "showNetworkItem",
-                  root: NetworkDetailView(reader: networkReader),
+                  root: NetworkDetailView(reader: networkReader, actions: actions),
                   glyph: { [weak self] in self.map { s in
                       let up = s.networkReader.info.uploadRate, down = s.networkReader.info.downloadRate
                       // The network glyph bakes its text colour (it can't be a template), so fold the
