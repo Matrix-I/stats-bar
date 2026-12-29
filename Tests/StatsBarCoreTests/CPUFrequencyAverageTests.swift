@@ -61,6 +61,115 @@ struct CPUFrequencyAverageTests {
         #expect(average.reading.allMHz == 0)
     }
 
+    // Four distinct clocks, none of them in the efficiency table, so a figure can only have come from one
+    // place: core channels request V3P0 (8000) and V2P0 (7000), the complex ran V0P1 (5000).
+    static let threeTier: [Double] = [5000, 6000, 7000, 8000]
+
+    static func threeTierReading(_ channels: [Channel]) -> CPUFrequencyReading {
+        var average = CPUFrequencyAverage(efficiencyTable: efficiency, performanceTable: threeTier,
+                                          perCore: true)
+        for c in channels {
+            average.add(channel: c.name, stateCount: { Int32(c.states.count) },
+                        stateName: { c.states[Int($0)].0 }, residency: { c.states[Int($0)].1 })
+        }
+        return average.reading
+    }
+
+    static let cores: [Channel] = [("EACC_ECPU0", [("V1P0", 5)]),
+                                   ("PACC0_MCPU2", [("IDLE", 7), ("V2P0", 3)]),
+                                   ("PACC0_PCPU0", [("IDLE", 9), ("V3P0", 2)])]
+    static let cpm: Channel = ("PACC0_CPM", [("IDLE", 50), ("V0P1", 1)])
+
+    // On the M6 the Super and Performance cores share the PACC0 complex. Its core channels kept
+    // reporting the top state (4788 MHz) while cycle counters on those cores read about 4.47 GHz;
+    // only PACC0_CPM stayed within 1% of the counters.
+    @Test("Three-tier: the shared complex runs at the PACC0_CPM clock, not the cores' requested state")
+    func deliveredClock() {
+        // Indices 14 and 19 of the M6 voltage-states5 table; the others are never held here.
+        var table = [Double](repeating: 1000, count: 20)
+        table[14] = 4512
+        table[19] = 4788
+        var average = CPUFrequencyAverage(efficiencyTable: Self.efficiency, performanceTable: table,
+                                          perCore: true)
+        let channels: [Channel] = [("PACC0_PCPU0", [("V19P0", 100)]),
+                                   ("PACC0_MCPU2", [("V19P0", 100)]),
+                                   ("PACC0_CPM", [("V14P5", 100)])]
+        for c in channels {
+            average.add(channel: c.name, stateCount: { Int32(c.states.count) },
+                        stateName: { c.states[Int($0)].0 }, residency: { c.states[Int($0)].1 })
+        }
+        #expect(average.reading.superMHz == 4512)
+        #expect(average.reading.performanceMHz == 4512)
+    }
+
+    @Test("The CPM channel may come before or after the core channels")
+    func cpmOrder() {
+        let after = Self.threeTierReading(Self.cores + [Self.cpm])
+        #expect(after.performanceMHz == 5000)
+        #expect(after.superMHz == 5000)
+        #expect(Self.threeTierReading([Self.cpm] + Self.cores) == after)
+    }
+
+    @Test("Each tier's share of the overall clock is its core time, not the complex's")
+    func allWithCPM() {
+        let r = Self.threeTierReading(Self.cores + [Self.cpm])
+        #expect(r.efficiencyMHz == 2000)
+        // 5 efficiency at 2000, 3 performance and 2 super at the CPM clock.
+        #expect(r.allMHz == 3500)
+    }
+
+    @Test("Without active CPM time the core channels' figures stand",
+          arguments: [false, true])
+    func noDeliveredClock(idleCPM: Bool) {
+        let idle: [Channel] = idleCPM ? [("PACC0_CPM", [("IDLE", 100), ("V0P1", 0)])] : []
+        let r = Self.threeTierReading(Self.cores + idle)
+        #expect(r.performanceMHz == 7000)
+        #expect(r.superMHz == 8000)
+        #expect(r.allMHz == 4700)   // (5×2000 + 3×7000 + 2×8000) / 10
+    }
+
+    @Test("A tier with no active time reads 0 while the other reads the CPM clock",
+          arguments: ["PACC0_MCPU2", "PACC0_PCPU0"])
+    func idleTier(active: String) {
+        let other = active == "PACC0_MCPU2" ? "PACC0_PCPU0" : "PACC0_MCPU2"
+        let r = Self.threeTierReading([(active, [("V3P0", 1)]), (other, [("IDLE", 1)]), Self.cpm])
+        #expect(r.performanceMHz == (active == "PACC0_MCPU2" ? 5000 : 0))
+        #expect(r.superMHz == (active == "PACC0_PCPU0" ? 5000 : 0))
+        #expect(r.allMHz == 5000)
+    }
+
+    // One average over two complexes would be a clock neither ran at, written over both tiers. An idle
+    // second complex counts too, so the figures don't change source from one sample to the next.
+    @Test("With a second performance complex the core channels' figures stand",
+          arguments: [false, true])
+    func twoComplexes(secondIdle: Bool) {
+        let second: Channel = ("PACC1_CPM", secondIdle ? [("IDLE", 1)] : [("V1P0", 9)])
+        for channels in [Self.cores + [Self.cpm, second], [second, Self.cpm] + Self.cores] {
+            let r = Self.threeTierReading(channels)
+            #expect(r.performanceMHz == 7000)
+            #expect(r.superMHz == 8000)
+            #expect(r.allMHz == 4700)
+        }
+    }
+
+    @Test("The same CPM channel twice is one complex")
+    func sameComplexTwice() {
+        let r = Self.threeTierReading(Self.cores + [Self.cpm, Self.cpm])
+        #expect(r.performanceMHz == 5000)
+        #expect(r.superMHz == 5000)
+    }
+
+    @Test("Three-tier: other complex channels are asked for nothing",
+          arguments: ["EACC", "EACC_CPM", "EACC_CPM_IDLE", "PACC0", "PACC0_CPM_IDLE"])
+    func otherComplexChannels(name: String) {
+        var average = CPUFrequencyAverage(efficiencyTable: Self.efficiency, performanceTable: Self.performance,
+                                          perCore: true)
+        var asked = false
+        average.add(channel: name, stateCount: { asked = true; return 1 },
+                    stateName: { _ in "V0P1" }, residency: { _ in 100 })
+        #expect(!asked)
+    }
+
     @Test("Residency is read only for states in the table")
     func lazyResidency() {
         var average = CPUFrequencyAverage(efficiencyTable: Self.efficiency, performanceTable: Self.performance,
