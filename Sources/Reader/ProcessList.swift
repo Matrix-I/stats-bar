@@ -1,6 +1,5 @@
-// ProcessList.swift — shared helper for the TOP PROCESSES tables in the CPU and RAM popovers:
-// resolving a pid to a display name + app icon. Used by both CPUReader and MemoryReader so the two
-// tables identify processes identically.
+// ProcessList.swift — shared helper for the TOP PROCESSES tables in the detail popovers:
+// resolving a pid to a display name + app icon, so every table identifies processes identically.
 
 import Foundation
 import AppKit
