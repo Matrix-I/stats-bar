@@ -1,5 +1,5 @@
 // NetworkInterface.swift — the low-level system reads behind the Network tab, kept free of any UI
-// or CoreWLAN so the CoreWLAN / ping / public-IP pieces stay independently testable:
+// or CoreWLAN so the CoreWLAN / reachability / public-IP pieces stay independently testable:
 //   • primaryInterface()  — which BSD interface the default route uses (SCDynamicStore)
 //   • dnsServers()        — resolver addresses the system is actually using (SCDynamicStore)
 //   • serviceName()       — the friendly name ("Wi-Fi") for a BSD interface (SCNetworkService)
@@ -61,11 +61,12 @@ enum NetworkInterface {
         var isUp = false
     }
 
-    /// MAC (from the AF_LINK entry), the first non–link-local IPv4/IPv6, and the up/running flags for
+    /// MAC (see hardwareAddress), the first non–link-local IPv4/IPv6, and the up/running flags for
     /// one interface, in a single getifaddrs pass. IPv6 link-local (fe80::) addresses are skipped so
     /// the "Local IP" row shows a routable address rather than the always-present link-local one.
     static func addresses(for bsd: String) -> Addresses {
         var out = Addresses()
+        var linkAddress: String?
         var head: UnsafeMutablePointer<ifaddrs>?
         guard getifaddrs(&head) == 0 else { return out }
         defer { freeifaddrs(head) }
@@ -81,7 +82,7 @@ enum NetworkInterface {
 
             switch Int32(sa.pointee.sa_family) {
             case AF_LINK:
-                if out.mac == nil, let mac = macString(sa) { out.mac = mac }
+                if linkAddress == nil { linkAddress = macString(sa) }
             case AF_INET:
                 if out.ipv4 == nil { out.ipv4 = ipString(sa, family: AF_INET) }
             case AF_INET6:
@@ -93,7 +94,16 @@ enum NetworkInterface {
                 break
             }
         }
+        out.mac = hardwareAddress(system: systemAddress(for: bsd), link: linkAddress)
         return out
+    }
+
+    /// The interface's address as the system configuration has it, which is where Stats reads it: macOS
+    /// gives getifaddrs a placeholder in its place.
+    private static func systemAddress(for bsd: String) -> String? {
+        let interfaces = SCNetworkInterfaceCopyAll() as? [SCNetworkInterface] ?? []
+        let interface = interfaces.first { SCNetworkInterfaceGetBSDName($0) as String? == bsd }
+        return interface.flatMap { SCNetworkInterfaceGetHardwareAddressString($0) as String? }
     }
 
     /// Formats an AF_LINK sockaddr_dl as "c8:89:f3:e3:c8:8e". Returns nil when the link has no
@@ -132,7 +142,12 @@ enum NetworkInterface {
 
     // MARK: Byte counters (sysctl IFMIB_IFDATA → if_data64)
 
-    struct Counters { var rxBytes: UInt64; var txBytes: UInt64 }
+    struct Counters {
+        var rxBytes: UInt64
+        var txBytes: UInt64
+        /// The link's speed in bits per second, 0 where the driver reports none.
+        var bitsPerSecond: UInt64
+    }
 
     /// 64-bit cumulative rx/tx byte counters for one interface, from the interface MIB, which is where
     /// `netstat -ib` gets the same figures. Returns nil if the interface isn't found.
@@ -140,9 +155,10 @@ enum NetworkInterface {
     /// Not from the routing socket's NET_RT_IFLIST2, although it hands out the same `if_data64`:
     /// measured on macOS 27, its byte counts were the real ones modulo 2^32 and rounded to 1 KiB
     /// (en1 read 4188742656 there while IFMIB_IFDATA and netstat read 8483710554). ThroughputTracker
-    /// takes a counter that drops for an interface restart, so both session totals went back to 0 at
-    /// every 4 GB. It is not kept as a fallback either: one sample of it among samples from here is a
-    /// drop or a multi-gigabyte jump, which is worse than the tick without a sample that nil gives.
+    /// takes a counter that drops for an interface restart: its totals went back to 0 at every 4 GB then,
+    /// and would lose the step now. It is not kept as a fallback either: one sample of it among samples
+    /// from here is a drop or a multi-gigabyte jump, which is worse than the tick without a sample that
+    /// nil gives.
     static func counters(for bsd: String) -> Counters? {
         let index = if_nametoindex(bsd)
         guard index != 0 else { return nil }
@@ -151,6 +167,7 @@ enum NetworkInterface {
         var len = MemoryLayout<ifmibdata>.size
         // Fails with ENOENT if the interface went away after the name lookup.
         guard sysctl(&mib, 6, &data, &len, nil, 0) == 0 else { return nil }
-        return Counters(rxBytes: data.ifmd_data.ifi_ibytes, txBytes: data.ifmd_data.ifi_obytes)
+        return Counters(rxBytes: data.ifmd_data.ifi_ibytes, txBytes: data.ifmd_data.ifi_obytes,
+                        bitsPerSecond: data.ifmd_data.ifi_baudrate)
     }
 }

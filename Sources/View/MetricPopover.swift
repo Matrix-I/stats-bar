@@ -160,22 +160,58 @@ struct PopoverCaption<Trailing: View>: View {
     }
 }
 
+/// The small button a PopoverCaption can carry.
+struct CaptionButton: View {
+    let symbol: String
+    let name: String
+    /// What else the tooltip has to say, such as why a figure the button reloads is not there.
+    var note: String? = nil
+    /// For a button that folds something open: filled with the accent colour while it is.
+    var isOn: Bool = false
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: symbol).font(.system(size: 12, weight: .medium))
+                .foregroundStyle(isOn ? AnyShapeStyle(Color.white) : AnyShapeStyle(.secondary))
+                .frame(width: 22, height: 22)
+                .background(isOn ? Color.accentColor : .clear, in: RoundedRectangle(cornerRadius: 5))
+                // Covers the hairline behind it, which would otherwise run through the symbol.
+                .background(.regularMaterial, in: Rectangle())
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(note.map { "\(name)\n\($0)" } ?? name)
+        .accessibilityLabel(name)
+        .accessibilityHint(note ?? "")
+        .accessibilityAddTraits(isOn ? .isSelected : [])
+    }
+}
+
 /// One "Label:   value" row, with a colour key when the row belongs to a chart.
 struct StatRow: View {
     var color: Color? = nil
     let label: String
     let value: String
+    /// Said in the tooltip and to VoiceOver: a further figure that has no row of its own.
+    var help: String? = nil
 
     var body: some View {
         HStack(spacing: 7) {
             if let color { RoundedRectangle(cornerRadius: 2.5).fill(color).frame(width: 10, height: 10) }
             Text(label + ":").lineLimit(1)
             Spacer(minLength: 8)
-            ValueText(value: value).help(value)   // an IPv6 address does not always fit
+            // The value in its own tooltip: an IPv6 address does not always fit.
+            ValueText(value: value)
+                .help(help.map { "\(value)\n\($0)" } ?? value)
+                .accessibilityHint(help ?? "")
         }
         .font(.system(size: 13))
         .padding(.horizontal, 3)
         .frame(height: PopoverMetrics.rowHeight)
+        // Or the tooltip shows only over the text, not the space between label and value.
+        .contentShape(Rectangle())
+        .help(help ?? "")
     }
 }
 
@@ -259,7 +295,8 @@ struct StatProcessRow: View {
     let figures: [Figure]
 
     static let iconSize: CGFloat = 13
-    /// Wide enough for "999.9 MB/s". Used only with two figures, which must line up under their heads.
+    /// Wide enough for any reading of fmtNetworkRate. Used only with two figures, which must line up under
+    /// their heads.
     static let columnWidth: CGFloat = 66
 
     var body: some View {
@@ -339,5 +376,77 @@ struct StatProcessTableHeader: View {
         .padding(.leading, StatProcessRow.iconSize + 11)
         .padding(.trailing, 3)
         .frame(height: PopoverMetrics.rowHeight)
+    }
+}
+
+// MARK: - Charts
+
+/// Upload above the centre line, download below it, each against its own peak (see RateHistory).
+struct RateHistoryChart: View {
+    let history: RateHistory
+    let uploadColor: Color
+    let downloadColor: Color
+
+    var body: some View {
+        GeometryReader { geo in
+            let size = geo.size
+            ZStack {
+                half(history.uploadPoints(width: size.width, height: size.height), uploadColor, size)
+                half(history.downloadPoints(width: size.width, height: size.height), downloadColor, size)
+                Rectangle().fill(downloadColor).frame(height: 1)
+                VStack {
+                    peakLabel(history.upload.peak)
+                    Spacer()
+                    peakLabel(history.download.peak)
+                }
+            }
+        }
+        .frame(height: 90)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Network usage history")
+        .accessibilityValue(history.spokenSummary)
+    }
+
+    private func peakLabel(_ rate: Double) -> some View {
+        Text(fmtNetworkRate(rate)).font(.system(size: 9)).frame(maxWidth: .infinity, alignment: .leading).padding(2)
+    }
+
+    @ViewBuilder
+    private func half(_ points: [CGPoint], _ color: Color, _ size: CGSize) -> some View {
+        if points.count > 1 {
+            chartArea(points, baseline: size.height / 2).fill(color.opacity(0.6))
+            chartLine(points).stroke(color, style: StrokeStyle(lineWidth: 1, lineJoin: .round))
+        }
+    }
+}
+
+/// The last probes, one square each: answered, unanswered, or not sent yet.
+struct ConnectivityGrid: View {
+    let history: ConnectivityHistory
+
+    var body: some View {
+        let cells = history.cells
+        VStack(spacing: 2) {
+            ForEach(0..<ConnectivityHistory.rows, id: \.self) { row in
+                HStack(spacing: 2) {
+                    ForEach(0..<ConnectivityHistory.columns, id: \.self) { column in
+                        RoundedRectangle(cornerRadius: 1.5)
+                            .fill(color(cells[row * ConnectivityHistory.columns + column]))
+                    }
+                }
+            }
+        }
+        .frame(height: 30)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Connectivity history")
+        .accessibilityValue(history.spokenSummary)
+    }
+
+    private func color(_ answered: Bool?) -> Color {
+        switch answered {
+        case true?:  return .green
+        case false?: return .red
+        case nil:    return .primary.opacity(0.1)
+        }
     }
 }

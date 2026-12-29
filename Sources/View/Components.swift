@@ -27,8 +27,8 @@ struct BarView: View {
 
 /// A centred small-caps caption sitting *on* a hairline separator (the "INTERFACE" / "ADDRESS"
 /// look), used to title a section. An optional trailing control (e.g. a show-more toggle) is
-/// overlaid at the right end of the same line. Shared by the Battery and Network popovers so their
-/// section headers match.
+/// overlaid at the right end of the same line. The Battery and Disk popovers' and the
+/// hub's; the four popovers laid out like Stats use PopoverCaption.
 struct SectionCaption<Trailing: View>: View {
     private let text: String
     private let trailing: Trailing
@@ -148,7 +148,8 @@ struct InfoRow: View {
     }
 }
 
-// MARK: - TOP PROCESSES table (shared by the Network and Disk popovers)
+// MARK: - TOP PROCESSES table (the Disk popover's; ProcessIcon is shared with StatProcessRow, which the
+// four popovers laid out like Stats use)
 
 /// A process's app icon, or a generic placeholder glyph for the daemons/helpers that own none.
 struct ProcessIcon: View {
@@ -172,9 +173,9 @@ struct ProcessIcon: View {
 }
 
 /// One row of a TOP PROCESSES table: the app icon, the (truncating) process name, and a
-/// right-aligned value — a rate on the Network tab. The Disk tab has two,
-/// read and write, in columns of a fixed width so they line up. Right-clicking a row
-/// that belongs to a GUI app offers to quit it, which is usually what you came to the list to do.
+/// right-aligned value. The Disk tab has two, read and write, in columns of a fixed width so they line
+/// up. Right-clicking a row that belongs to a GUI app offers to quit it, which is usually what you came
+/// to the list to do.
 struct ProcessRow: View {
     let pid: Int
     let icon: NSImage?
@@ -216,24 +217,6 @@ struct ProcessRow: View {
     private func column(_ text: String) -> some View {
         Text(text).fontWeight(.medium).monospacedDigit().lineLimit(1).minimumScaleFactor(0.8)
             .frame(width: Self.valueColumnWidth, alignment: .trailing)
-    }
-}
-
-/// The "Process / Usage" header above a TOP PROCESSES table, indented so the labels line up past
-/// the icon column.
-struct ProcessTableHeader: View {
-    var valueLabel: String = "Usage"
-
-    var body: some View {
-        HStack {
-            Text("Process")
-            Spacer()
-            Text(valueLabel)
-        }
-        .font(.system(size: 10, weight: .semibold))
-        .tracking(0.5)
-        .foregroundStyle(.secondary)
-        .padding(.leading, ProcessRow.iconSize + 8)   // align the header with the names, past the icons
     }
 }
 

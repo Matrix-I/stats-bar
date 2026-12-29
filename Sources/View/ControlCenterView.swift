@@ -61,6 +61,8 @@ struct ControlCenterView: View {
     @AppStorage("showDiskItem")      private var showDisk = true
     @AppStorage("showNetworkItem")   private var showNetwork = true
     @AppStorage("showBluetoothItem") private var showBluetooth = true
+    /// Whether the Network popover looks the public IP up. NetworkReader registers the same default.
+    @AppStorage("showPublicIP") private var showPublicIP = true
 
     /// What the login switch was last asked for, to tell a request that failed from a switch that is
     /// simply off. The status itself is not held here: every redraw reads it afresh, so a change made
@@ -97,6 +99,9 @@ struct ControlCenterView: View {
                 get: { updater.automaticallyChecks },
                 set: { updater.automaticallyChecks = $0 }
             ))
+
+            // Here and not in the Network popover, which shows only what Stats' does.
+            switchRow("Show public IP (uses an online lookup)", isOn: $showPublicIP)
 
             Button(action: checkForUpdates) {
                 Text("Check for updates…").font(.system(size: 13))

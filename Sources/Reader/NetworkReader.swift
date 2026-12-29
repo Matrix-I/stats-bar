@@ -1,21 +1,22 @@
 // NetworkReader.swift — the ObservableObject behind the Network tab. It owns one NetworkInfo and
 // keeps it fresh from three cadences. It polls only while the rate is shown — the popover or the
 // Control Center is open, or the Network menu-bar item is visible — and stops entirely otherwise. The
-// Control Center counts for the rate alone: interface detail and top processes are read, and the ping
-// and public-IP lookup run, only while the Network popover itself is open (NetworkProbePolicy, in
+// Control Center counts for the rate alone: interface detail and top processes are read, and the
+// reachability probe and public-IP lookup run, only while the Network popover itself is open (NetworkProbePolicy, in
 // Sources/Core, decides the last two):
 //   • ~1 Hz  local reads   — interface, addresses, DNS, Wi-Fi radio, byte counters → totals + rates
-//   • ~3 s   latency ping   — a short ICMP burst to a public host → latency / jitter / reachability
+//   • ~1 s   reachability   — an HTTPS HEAD to captive.apple.com → reachability / latency / jitter
 //   • ~5 min public IP      — only if the user leaves "Show public IP" on; sooner on another network
 //                             (10 s apart at least), 30 s after a failure or a dropped link, or on the
-//                             popover's Refresh button. Like the ping, it leaves the Mac
+//                             popover's Refresh button. Like the probe, it leaves the Mac
 //
 // It also owns the CLLocationManager whose authorization unlocks the Wi-Fi SSID (macOS redacts the
 // network name without Location permission), re-reading Wi-Fi the instant permission is granted.
 //
 // Threading mirrors the other readers: gathers on a background queue, mutates `info` and all the
-// bookkeeping only on the main thread. The session throughput baseline is primed at launch so
-// "total" means "since the app started", even if the panel is first opened much later.
+// bookkeeping only on the main thread. The totals go on from what earlier launches stored, and the
+// counters are primed at launch so that they count from then, even if the panel is first opened much
+// later. They mean "since the last reset", less whatever moved while StatsBar was not running.
 
 import Foundation
 import Combine
@@ -33,7 +34,7 @@ final class NetworkReader: NSObject, ObservableObject {
     // Set when a forced full refresh arrives while a light read is in flight; the completing read then
     // re-fires as a full read so the popover's detail rows aren't left blank until the next tick.
     private var pendingFull = false
-    private var isPinging = false
+    private var isProbing = false
     // "Is anyone looking?" — this reader's popover or the Control Center, which shows the rates, is
     // open (see PanelAudience), or the Network menu-bar item is visible (its glyph shows the live
     // rate). With none of them, nothing shows the rate, so the reader stops polling (see
@@ -42,9 +43,16 @@ final class NetworkReader: NSObject, ObservableObject {
     private var itemVisible = true
     private lazy var poll = PollingTimer { [weak self] in self?.tick() }
 
-    // Session totals and the live rate. All of the baseline / previous-sample bookkeeping lives in
-    // ThroughputTracker (Sources/Core), where it is unit-tested; this reader only feeds it samples.
-    private var throughput = ThroughputTracker()
+    // The totals and the live rate. All of the previous-sample bookkeeping lives in ThroughputTracker
+    // (Sources/Core), where it is unit-tested; this reader only feeds it samples. init seeds both of
+    // these from the defaults.
+    private var throughput: ThroughputTracker
+    private var totalsThrottle: TotalsWriteThrottle
+    private let defaults = UserDefaults.standard
+    nonisolated private static let totalDownloadKey = "networkTotalDownload"
+    nonisolated private static let totalUploadKey = "networkTotalUpload"
+    nonisolated private static let totalsResetKey = "networkTotalsResetDate"
+    private var history = RateHistory()
 
     // TOP PROCESSES. The nettop spawn happens on a background queue and hands back raw cumulative
     // counters; the delta arithmetic that turns those into rates lives in ProcessNetworkRates
@@ -56,7 +64,7 @@ final class NetworkReader: NSObject, ObservableObject {
     // window between samples would not save work so much as change what the number means.
     private lazy var processRead = ThrottledBackgroundValue<ProcessNetwork.Reading>(
         label: "NetworkReader.processes", every: 1)
-    nonisolated private static let processCount = 5
+    nonisolated private static let processCount = 8
     // Delay before the quick second sweep taken when the popover opens without a usable baseline. It
     // must clear ProcessNetworkRates.minimumInterval (0.2 s), below which update() declines to measure,
     // and a sweep itself takes up to ~90 ms, so 0.3 s keeps the window at or above ~0.3 s while the
@@ -69,7 +77,7 @@ final class NetworkReader: NSObject, ObservableObject {
 
     // ContinuousClock, which counts the time asleep: a cached address must not look five minutes old
     // after a night with the lid closed, possibly on another network.
-    private var lastPingAt: ContinuousClock.Instant?
+    private var lastProbeAt: ContinuousClock.Instant?
     private var lastPublicIPAt: ContinuousClock.Instant?
     private let probePolicy = NetworkProbePolicy()
     private var publicIPLookup = PublicIPLookup()
@@ -78,12 +86,17 @@ final class NetworkReader: NSObject, ObservableObject {
     private var readEpoch = 0
     private var forcePublicIP = false
 
-    nonisolated private static let pingHost = "1.1.1.1"
-    nonisolated private static let pingHostV6 = "2606:4700:4700::1111"   // Cloudflare — fallback on IPv6-only links
-
     override init() {
+        let stored = NetworkTotals(
+            download: StoredTotals.bytes(UserDefaults.standard.object(forKey: Self.totalDownloadKey)),
+            upload: StoredTotals.bytes(UserDefaults.standard.object(forKey: Self.totalUploadKey)))
+        throughput = ThroughputTracker(totalDownload: stored.download, totalUpload: stored.upload)
+        totalsThrottle = TotalsWriteThrottle(stored: stored)
         super.init()
-        // Keep the reader's view of the toggle aligned with the view's @AppStorage default (on).
+        info.downloadTotal = stored.download
+        info.uploadTotal = stored.upload
+        info.totalsLastReset = StoredTotals.date(defaults.object(forKey: Self.totalsResetKey))
+        // Keep the reader's view of the toggle aligned with the views' @AppStorage default (on).
         UserDefaults.standard.register(defaults: ["showPublicIP": true])
 
         locationManager.delegate = self
@@ -100,6 +113,7 @@ final class NetworkReader: NSObject, ObservableObject {
     /// Called by the Network popover's visibility reporter.
     func setPanelOpen(_ open: Bool) {
         audience.popover = open
+        if open { info.probe.dropIfStale(at: .now) }
         // A forced lookup belongs to the popover that asked for it. Only a full read clears it, and
         // once this popover is closed none may come before the next open.
         if !open { forcePublicIP = false }
@@ -122,7 +136,7 @@ final class NetworkReader: NSObject, ObservableObject {
         applyCadence()
         guard opened else { return }
         reread()
-        maybePing(force: false)
+        maybeProbe(force: false)
     }
 
     /// Driven by AppDelegate off the "showNetworkItem" toggle. When the item is hidden and the popover
@@ -140,14 +154,51 @@ final class NetworkReader: NSObject, ObservableObject {
         if audience.isWatched || itemVisible { poll.schedule(every: 1) } else { poll.stop() }
     }
 
-    /// The Refresh button, of the Network popover or of the Control Center. The ping and the public-IP
+    /// The Refresh button, of the Network popover or of the Control Center. The probe and the public-IP
     /// lookup are forced past their age limits, which only takes effect with the Network popover open.
     func refresh() {
         // The lookup is decided when the read lands, by which time the popover may have opened: the
         // Control Center's Refresh must not be carried over to it.
         if audience.popover { forcePublicIP = true }
         reread()
-        maybePing(force: true)
+        maybeProbe(force: true)
+    }
+
+    /// The popover's button beside the totals: count them from here.
+    func resetTotals() {
+        countNow()   // or the bytes since the last tick would be counted after the reset
+        throughput.resetTotals()
+        info.downloadTotal = 0
+        info.uploadTotal = 0
+        let now = Date()
+        info.totalsLastReset = now
+        defaults.set(now, forKey: Self.totalsResetKey)
+        storeTotals(force: true)
+    }
+
+    /// Called as the app quits: what was counted since the last write, and since the last read.
+    func flushTotals() {
+        countNow()
+        storeTotals(force: true)
+    }
+
+    /// One counter read on the spot, for the two moments the next tick is too late for: with everything
+    /// hidden it may be hours since the last one.
+    private func countNow() {
+        let sample = NetworkInterface.primaryInterface().flatMap { bsd in
+            NetworkInterface.counters(for: bsd).map {
+                ThroughputTracker.Sample(interface: bsd, rxBytes: $0.rxBytes, txBytes: $0.txBytes)
+            }
+        }
+        throughput.update(with: sample, atNanoseconds: DispatchTime.now().uptimeNanoseconds)
+    }
+
+    private func storeTotals(force: Bool = false) {
+        let totals = NetworkTotals(download: throughput.reading.downloadTotal,
+                                   upload: throughput.reading.uploadTotal)
+        guard totalsThrottle.shouldWrite(totals, at: .now, force: force) else { return }
+        defaults.set(NSNumber(value: totals.download), forKey: Self.totalDownloadKey)
+        defaults.set(NSNumber(value: totals.upload), forKey: Self.totalUploadKey)
     }
 
     /// Everything read on this machine that somebody can currently see.
@@ -187,12 +238,12 @@ final class NetworkReader: NSObject, ObservableObject {
     private func tick() {
         // The timer only runs while the rate is shown (see applyCadence), so no visibility check here.
         // The local counter read drives the displayed rate — light (counters only) unless the popover is
-        // open, which gets the full interface/Wi-Fi/DNS read. The ping and the outbound public-IP
+        // open, which gets the full interface/Wi-Fi/DNS read. The probe and the outbound public-IP
         // lookup are further limited to the Network popover by NetworkProbePolicy.
         fastRefresh(full: audience.wantsDetail)
         guard audience.wantsDetail else { return }
         maybeReadTopProcesses()
-        maybePing(force: false)
+        maybeProbe(force: false)
     }
 
     private func primeBaseline() {
@@ -206,6 +257,8 @@ final class NetworkReader: NSObject, ObservableObject {
         var full: Bool
         var bsd: String?
         var counters: NetworkInterface.Counters?
+        /// When the counters were read, which can be well before the result is applied.
+        var countedAt: UInt64 = 0
         // Populated only on a full read (Network popover open):
         var serviceName: String?
         var addr = NetworkInterface.Addresses()
@@ -247,6 +300,7 @@ final class NetworkReader: NSObject, ObservableObject {
         // Always needed: the primary interface and its byte counters drive the menu-bar rate.
         r.bsd = NetworkInterface.primaryInterface()
         if let bsd = r.bsd { r.counters = NetworkInterface.counters(for: bsd) }
+        r.countedAt = DispatchTime.now().uptimeNanoseconds
         // The rest is only shown in the Network popover, so skip it on the light (popover closed) path.
         if full {
             if let bsd = r.bsd {
@@ -263,19 +317,24 @@ final class NetworkReader: NSObject, ObservableObject {
     private func applyLocal(_ r: LocalRead) {
         var info = self.info      // preserve latency / public-IP / detail fields already populated
         info.interfaceName = r.bsd
+        info.probe.observe(interface: r.bsd)
 
-        // Totals and rate: the tracker owns the baseline / previous-sample bookkeeping and every decision
-        // about it (interface switch, counter reset, too-short interval, disconnection). nil means no
-        // primary interface, which collapses the live rate while keeping the session totals.
+        // Totals and rate: the tracker owns the previous-sample bookkeeping and every decision about it
+        // (interface switch, counter reset, too-short or too-long interval, disconnection). nil means no
+        // primary interface, which collapses the live rate while keeping the totals.
         var sample: ThroughputTracker.Sample?
         if let bsd = r.bsd, let c = r.counters {
             sample = .init(interface: bsd, rxBytes: c.rxBytes, txBytes: c.txBytes)
         }
-        let t = throughput.update(with: sample, atNanoseconds: DispatchTime.now().uptimeNanoseconds)
+        let now = DispatchTime.now().uptimeNanoseconds
+        let t = throughput.update(with: sample, atNanoseconds: r.countedAt)
+        storeTotals()
         info.downloadTotal = t.downloadTotal
         info.uploadTotal = t.uploadTotal
         info.downloadRate = t.downloadRate
         info.uploadRate = t.uploadRate
+        history.append(upload: t.uploadRate, download: t.downloadRate, atNanoseconds: now)
+        info.history = history
 
         // Interface / DNS / Wi-Fi detail only comes in on a full read; on the light (menu-bar-only)
         // path leave the previously-read values untouched rather than blanking them.
@@ -295,11 +354,14 @@ final class NetworkReader: NSObject, ObservableObject {
                 info.channelNumber = w.channelNumber
                 info.channelBand = w.channelBand
                 info.channelWidth = w.channelWidth
-                info.txRate = w.txRate
+                info.linkSpeed = w.txRate
+                info.wifiCountryCode = w.countryCode
             } else {
                 info.isWiFi = false
                 info.ssid = nil; info.rssi = nil; info.phyMode = nil
-                info.channelNumber = nil; info.channelBand = nil; info.channelWidth = nil; info.txRate = nil
+                info.channelNumber = nil; info.channelBand = nil; info.channelWidth = nil
+                info.wifiCountryCode = nil
+                info.linkSpeed = r.counters.map { Double($0.bitsPerSecond) / 1_000_000 }
             }
         }
 
@@ -322,9 +384,9 @@ final class NetworkReader: NSObject, ObservableObject {
     ///
     /// Identity is resolved AFTER ranking and only for the survivors, the same ordering MemoryReader
     /// calls load-bearing there — NSRunningApplication(processIdentifier:) is a lookup per pid, so
-    /// hoisting it above the rank would turn five of them into one for every process with a socket.
+    /// hoisting it above the rank would turn eight of them into one for every process with a socket.
     /// It runs on the main thread here rather than in `produce`, because it is an AppKit call and
-    /// five of them a second is nothing.
+    /// eight of them a second is nothing.
     ///
     /// `force` bypasses the 1 s throttle for the quick follow-up sweep, which by design lands ~0.3 s
     /// after the priming one; the in-flight guard still applies.
@@ -335,22 +397,24 @@ final class NetworkReader: NSObject, ObservableObject {
             // Asked before update(), which re-primes: this sweep is a primer when there was no usable
             // baseline, and then the table is empty until a second sweep — scheduled below.
             let wasPriming = self.processRates.needsBaseline(atNanoseconds: now)
-            let ranked = self.processRates.update(with: reading.samples, atNanoseconds: now)
+            let ranked = self.processRates.update(with: reading.samples, atNanoseconds: now,
+                                                  includingIdle: true, rankingByLargerRate: true)
             if wasPriming && self.audience.wantsDetail { self.scheduleQuickSweep() }
-            // A read error wins; otherwise an empty table means "nothing is moving" once a measurement
+            // A read error wins; otherwise an empty table means "nobody is on the network" once a measurement
             // has actually completed, and "still measuring" before that. The first sweep only ever
             // primes the baseline, so that second state is real; on open it lasts ~0.4 s (the quick
             // follow-up sweep), otherwise until the next 1 Hz tick.
             if let status = reading.status {
                 self.cachedProcessStatus = status
             } else if ranked.isEmpty && self.processRates.hasMeasured {
-                self.cachedProcessStatus = "No process is moving data right now."
+                self.cachedProcessStatus = "No process is using the network."
             } else {
                 self.cachedProcessStatus = nil
             }
             self.cachedTopProcesses = ranked.prefix(Self.processCount).map { rate in
                 let (name, icon) = ProcessList.identity(pid: rate.pid, fallback: rate.command)
-                return NetworkProcess(pid: rate.pid, name: name, bytesPerSec: rate.totalPerSec, icon: icon)
+                return NetworkProcess(pid: rate.pid, name: name, downloadPerSec: rate.bytesInPerSec,
+                                      uploadPerSec: rate.bytesOutPerSec, icon: icon)
             }
             // Republish right away so the table appears on the tick that measured it, rather than one
             // tick later — the first sweep only primes, so the table is empty until the second, and
@@ -381,28 +445,19 @@ final class NetworkReader: NSObject, ObservableObject {
         }
     }
 
-    private func maybePing(force: Bool) {
-        guard !isPinging,
-              probePolicy.pingDue(popoverOpen: audience.popover, sinceLast: seconds(since: lastPingAt), force: force)
+    private func maybeProbe(force: Bool) {
+        guard !isProbing,
+              probePolicy.probeDue(popoverOpen: audience.popover, sinceLast: seconds(since: lastProbeAt), force: force)
         else { return }
-        isPinging = true
-        lastPingAt = .now
-        DispatchQueue.global(qos: .utility).async { [weak self] in
-            // IPv4 first (the common case). Only if it gets zero replies — offline, or an IPv6-only
-            // link where the v4 host has no route — fall back to an IPv6 ping, so latency/reachability
-            // still reflect a working IPv6 connection instead of reading dead (primaryInterface()
-            // already falls back to the IPv6 global for exactly these links).
-            var result = Pinger.ping(host: Self.pingHost)
-            if !result.reachable {
-                let v6 = Pinger.ping(host: Self.pingHostV6)
-                if v6.reachable { result = v6 }
-            }
+        isProbing = true
+        lastProbeAt = .now
+        let generation = info.probe.generation
+        ReachabilityProbe.run { [weak self] outcome in
             Task { @MainActor [weak self] in
                 guard let self else { return }
-                self.info.latencyMs = result.latencyMs
-                self.info.jitterMs = result.jitterMs
-                self.info.internetReachable = result.reachable
-                self.isPinging = false
+                self.info.probe.record(outcome, generation: generation, at: .now)
+                self.info.connectivity.append(outcome != .failed)
+                self.isProbing = false
             }
         }
     }

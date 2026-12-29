@@ -1,7 +1,7 @@
 // NetworkInfo.swift — snapshot of the machine's network state shown in the Network tab. Filled by
 // NetworkReader from a handful of independent sources (getifaddrs / sysctl route table for the
 // interface + byte counters, SCDynamicStore for the primary service + DNS, CoreWLAN for the Wi-Fi
-// radio, an ICMP ping for latency/jitter, and an optional outbound lookup for the public IP), so
+// radio, an HTTPS probe for reachability and latency, and an optional outbound lookup for the public IP), so
 // every field is optional and simply hidden by the view when it wasn't (yet) read.
 
 import Foundation
@@ -9,18 +9,18 @@ import AppKit
 
 /// One row of the Network tab's TOP PROCESSES table: who is moving bytes, and how fast.
 ///
-/// `bytesPerSec` is download and upload combined, which is what the rows are ranked on — see
-/// ProcessNetworkRate. Shaped like MemoryProcess so both tables can use the same ProcessRow view.
+/// The rows are ranked by the larger of the two rates, then the smaller (see ProcessNetworkRates.rank).
 struct NetworkProcess: Identifiable {
     let pid: Int
     let name: String
-    let bytesPerSec: Double
+    let downloadPerSec: Double
+    let uploadPerSec: Double
     let icon: NSImage?
     var id: Int { pid }
 }
 
 /// One end-to-end reading of the primary network interface. All fields are optional/defaulted so a
-/// partially-completed read (e.g. Wi-Fi details in, ping still running, public IP disabled) still
+/// partially-completed read (e.g. Wi-Fi details in, probe still out, public IP disabled) still
 /// renders cleanly instead of blocking the whole panel on the slowest source.
 struct NetworkInfo {
     // MARK: Interface identity
@@ -36,12 +36,17 @@ struct NetworkInfo {
     var localIPv6: String?
     var dnsServers: [String] = []
 
-    // MARK: Throughput (since the app launched — see NetworkReader's baseline)
+    // MARK: Throughput (totals since the last reset — see ThroughputTracker)
     var uploadTotal: UInt64 = 0
     var downloadTotal: UInt64 = 0
+    /// When the totals were last reset, nil if they never were.
+    var totalsLastReset: Date?
     /// Live per-second rates, derived from the delta between two counter reads.
     var uploadRate: Double = 0     // bytes/sec
     var downloadRate: Double = 0   // bytes/sec
+
+    /// Recent rates, for the two-way chart.
+    var history = RateHistory()
 
     // MARK: Wi-Fi radio (nil on wired links)
     var isWiFi = false
@@ -52,16 +57,21 @@ struct NetworkInfo {
     var channelNumber: Int?
     var channelBand: String?       // "2.4 GHz" / "5 GHz" / "6 GHz"
     var channelWidth: String?      // "20 MHz" / "40 MHz" / "80 MHz" / "160 MHz"
-    var txRate: Double?            // negotiated transmit rate, Mbps
+
+    /// The radio's regulatory country. Not `countryCode` below, which is the public address's.
+    var wifiCountryCode: String?
+
+    // MARK: Link
+    /// Mbps: the radio's negotiated transmit rate on Wi-Fi, the interface's own figure on a wired link.
+    var linkSpeed: Double?
 
     // MARK: Internet
-    /// A real reachability probe succeeded (the latency ping came back), not just a link-up flag.
-    var internetReachable = false
-    var latencyMs: Double?         // mean RTT of the last ping burst
-    var jitterMs: Double?          // stddev of the last ping burst
+    /// Whether each recent probe came back: a real reachability probe, not just a link-up flag.
+    var connectivity = ConnectivityHistory()
+    var probe = ReachabilitySamples()   // the status, latency and jitter figures
 
     // MARK: Top processes (popover-only — a nettop spawn; see NetworkReader)
-    /// The busiest processes right now, highest combined rate first.
+    /// The busiest processes right now, in the order of ProcessNetworkRates.rank.
     var topProcesses: [NetworkProcess] = []
     /// Why that table is empty, when it is empty for a reason worth telling the user about — nettop
     /// missing, or output this build cannot read. nil covers both "fine" and "still measuring", which
