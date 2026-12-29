@@ -227,6 +227,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             // Individual segments draw their own selection pill when their popover is open, so
             // suppress the whole-bar button flash.
             (button.cell as? NSButtonCell)?.highlightsBy = []
+            // Draws nothing; it is the button's height. The segments' constraints put the button
+            // under Auto Layout, where a button with no title or image is laid out 0 pt high: the
+            // segments still show, but every click misses it and no popover opens.
+            button.image = NSImage(size: NSSize(width: 1, height: NSStatusBar.system.thickness))
         }
 
         // The Control Center hub is always visible on the right edge of the bar — it's the
@@ -323,10 +327,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         refreshLabels()
         labelPoll.schedule(every: 1)
 
-        // A global monitor sees only clicks in OTHER apps / the desktop, never our own popover's
-        // interior or our status buttons — exactly the "clicked away" case that should dismiss.
+        // A global monitor sees clicks sent to OTHER apps, never our own popover's interior. On macOS 27
+        // that includes clicks on our own status item, which another process hosts: dismissing on those
+        // closes the popover just before the button's action, which then finds nothing shown and opens it
+        // again. So those the action receives, plain left clicks on the item, are left to it.
         outsideClickMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) {
-            [weak self] _ in self?.closeAll()
+            [weak self] event in
+            // A global event has no window, so its locationInWindow is already in screen
+            // coordinates, and unlike NSEvent.mouseLocation it is where the click happened.
+            // An auto-hiding bar does not count as hidden: with it, a click at the very top edge reached
+            // the action. Clicks a little below the edge were not measured.
+            if event.type == .leftMouseDown,
+               isLeftToButtonAction(
+                   event.locationInWindow, itemWindow: self?.statusItem.button?.window?.frame,
+                   commandOrControl: !event.modifierFlags.isDisjoint(with: [.command, .control]),
+                   menuBarHidden: NSApp.currentSystemPresentationOptions.contains(.hideMenuBar)) { return }
+            self?.closeAll()
         }
     }
 
@@ -407,9 +423,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         if #available(macOS 14.0, *) { NSApp.activate() } else { NSApp.activate(ignoringOtherApps: true) }
         if popover.contentViewController == nil { popover.contentViewController = popoverContent[popover] }
         popover.show(relativeTo: anchor.bounds, of: anchor, preferredEdge: .minY)
-        // AppKit's NSPopover and NSStatusBarButton highlight the entire NSStatusItem while a
-        // popover is shown from it, which draws an outer capsule around every icon in the group.
-        // Clear it so only the clicked segment's own pill highlights.
+        // Drop the button's own highlight so only the clicked segment's pill shows. This does NOT
+        // remove the faint capsule macOS 27 draws around the whole item: it appears with the button
+        // reporting no highlight, for any popover anchored to a view in the item's window.
         statusItem.button?.highlight(false)
         DispatchQueue.main.async { [weak self] in
             self?.statusItem.button?.highlight(false)
