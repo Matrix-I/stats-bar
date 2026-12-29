@@ -227,6 +227,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             // Individual segments draw their own selection pill when their popover is open, so
             // suppress the whole-bar button flash.
             (button.cell as? NSButtonCell)?.highlightsBy = []
+            // Draws nothing; it is the button's height. The segments' constraints put the button
+            // under Auto Layout, where a button with no title or image is laid out 0 pt high: the
+            // segments still show, but every click misses it and no popover opens.
+            button.image = NSImage(size: NSSize(width: 1, height: NSStatusBar.system.thickness))
         }
 
         // The Control Center hub is always visible on the right edge of the bar — it's the
