@@ -172,8 +172,8 @@ final class CPUReader: ObservableObject {
         prevTicks = cur
 
         // Temperature only matters inside the popover — skip the SMC reads while it's closed. One
-        // reading per die zone, kept in key order so the figures over the core columns stay put between
-        // ticks instead of reshuffling as zones overtake each other.
+        // reading per die zone, kept in key order so the figures in the core columns' tooltips stay with
+        // their columns between ticks instead of reshuffling as zones overtake each other.
         if audience.wantsDetail, !tempKeys.isEmpty {
             let vals = tempKeys.compactMap { smc.readFloat($0) }.filter { $0 > 0 && $0 < 130 }
             if !vals.isEmpty {

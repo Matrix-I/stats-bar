@@ -74,9 +74,9 @@ Seven further menu-bar items are optional, each with its own popover:
   speeds are pinned above it, each shown against its own floor and ceiling rather than as a bare RPM.
   With the optional fan helper they can also be set, to Max or by hand; the manual setting ends by itself
   when macOS reports serious or critical thermal pressure.
-- **CPU** — usage history, per-logical-core usage with that core's die temperature, frequency, thermal
-  pressure, Low Power Mode, load average (raw and per core), and the top processes (right-click one to
-  quit it).
+- **CPU** — usage history, per-logical-core usage, frequency, thermal pressure (a row once it is above
+  nominal), Low Power Mode, load average, and the top processes (right-click one to quit it). The figures
+  Stats does not show (die temperature per core, load per core, chip) are in tooltips.
 - **GPU** — device, render and tiler utilisation as three rings over a usage-history chart, plus the
   model, shader-core count, power draw and the memory the driver has mapped. The three utilisation
   figures are kept separate because they answer different questions: a Metal compute kernel pegs the

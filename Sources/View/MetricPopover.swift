@@ -13,7 +13,9 @@ enum PopoverMetrics {
     static let headerHeight: CGFloat = 42
     static let dashboardHeight: CGFloat = 120
     static let rowHeight: CGFloat = 22
-    static let screenShare: CGFloat = 0.92
+    /// Room for the popover's arrow, the inset of its window and a gap. A fixed margin, not a share of the
+    /// screen: a share scrolls content that would still fit.
+    static let screenMargin: CGFloat = 40
 }
 
 /// The colour of a series that stands for no category, as in Stats: the system accent.
@@ -32,8 +34,8 @@ struct PopoverActions {
     let close: () -> Void
 }
 
-/// Header, then the sections, scrolling only when they are taller than the screen allows: the CPU
-/// popover is some 1000 pt high on a chip with many cores.
+/// Header, then the sections, scrolling only when they are taller than the screen allows, as the CPU
+/// popover can be on a small one.
 ///
 /// The un-scrolled layout comes first and the ScrollView, with a fixed height, only once the content has
 /// been measured as too tall. BatteryDetailView does the same and says what went wrong otherwise: a
@@ -50,7 +52,7 @@ struct MetricPopover<Content: View>: View {
     @State private var screenHeight: CGFloat = NSScreen.main?.visibleFrame.height ?? 800
 
     private var maxContentHeight: CGFloat {
-        max(200, screenHeight * PopoverMetrics.screenShare - PopoverMetrics.headerHeight)
+        max(200, screenHeight - PopoverMetrics.screenMargin - PopoverMetrics.headerHeight)
     }
 
     var body: some View {
@@ -203,10 +205,14 @@ struct Dashboard<Leading: View>: View {
                             Text(figure.caption).font(.system(size: 9)).foregroundStyle(.secondary)
                         }
                     }
+                    // Or the tooltip shows only over the glyphs and text, not the space between them.
+                    .contentShape(Rectangle())
                     .help(figure.help ?? "")
                     .accessibilityElement(children: .ignore)
                     .accessibilityLabel(figure.caption)
                     .accessibilityValue(figure.value)
+                    // Again for VoiceOver: the element made above need not inherit `.help`.
+                    .accessibilityHint(figure.help ?? "")
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)

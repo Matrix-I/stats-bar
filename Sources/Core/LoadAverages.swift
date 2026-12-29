@@ -2,7 +2,8 @@
 //
 // The raw figure is what `uptime`, Activity Monitor and Stats print, so it is the big number. It is also
 // unreadable without the core count: 8.0 is full use of an 8-core Mac and twice what a 4-core one can
-// do. So the popover prints the per-core figure under each, labelled as such.
+// do. So the popover gives the per-core figure, labelled as such, in the tooltip of each, and VoiceOver
+// speaks it.
 
 import Foundation
 

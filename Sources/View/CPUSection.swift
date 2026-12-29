@@ -1,8 +1,10 @@
 // CPUSection.swift — the CPU menu-bar item's popover, laid out like Stats' CPU popup: the usage ring with
 // temperature, frequency and uptime beside it, the usage history over one column per core, then Details,
-// Frequency, Average load and Top processes. What only StatsBar reads sits in the section it belongs to:
-// each core's die temperature above its column, the chip and thermal pressure in Details, the load per
-// core under the raw figure.
+// Frequency, Average load and Top processes. What only StatsBar reads is not visible, so that the popover
+// looks like Stats', but is in a tooltip and spoken by VoiceOver: each core's die temperature and share on
+// its column, the chip on the usage ring, the load per core on the raw figure, and the nominal thermal
+// state and the die zones without a column on the dashboard's temperature. A thermal state other than
+// nominal gets a row in Details.
 //
 // Its own menu-bar item and popover (like Network), so it never shares space with the battery
 // panel. The window-visibility reporter tells CPUReader when to switch to its 1 Hz "live" cadence
@@ -47,7 +49,7 @@ struct CPUDetailView: View {
     private var dashboard: some View {
         Dashboard(figures: [
             .init(symbol: "thermometer.medium", value: info.temperatureC.map { "\(roundedInt($0))°C" } ?? "—",
-                  caption: "Temperature"),
+                  caption: "Temperature", help: temperatureHelp),
             .init(symbol: "waveform.path.ecg", value: info.allFrequencyMHz.map(fmtGHz) ?? "—", caption: "Frequency"),
             .init(symbol: "clock", value: fmtUptime(info.uptimeSeconds), caption: "Uptime"),
         ]) {
@@ -55,73 +57,60 @@ struct CPUDetailView: View {
                 (info.systemPercent / 100, CPUPalette.system),
                 (info.userPercent / 100, CPUPalette.user),
             ])
+            .contentShape(Rectangle())
+            .help(chipText ?? "")
         }
+    }
+
+    /// The nominal thermal state, which has no row in Details, and the die zones with no column. Those are
+    /// counted rather than quietly dropped: the hottest zone on the die may be one of them, and that is
+    /// the number a throttling machine is throttling on.
+    private var temperatureHelp: String? {
+        var lines: [String] = []
+        if info.thermalState == .nominal {
+            lines.append("Thermal state: \(thermalText(info.thermalState))")
+        }
+        let temps = info.coreTemperaturesC
+        if !info.perCoreBusy.isEmpty, temps.count > info.perCoreBusy.count {
+            lines.append("\(temps.count) die zones · hottest \(roundedInt(temps.max() ?? 0))°")
+        }
+        return lines.isEmpty ? nil : lines.joined(separator: "\n")
     }
 
     // MARK: Cores
 
     /// One column per logical core: two cluster averages can't tell a single pegged core apart from every
     /// core at a third. Colour carries the cluster (matching the detail rows). At most sixteen to a line,
-    /// below which a temperature no longer fits over its column; an Ultra gets a second line.
+    /// so that a column stays wide enough to point at; an Ultra gets a second line.
     ///
-    /// The die temperature sits above each bar, pairing zone i with core i. That pairing is a
+    /// A column's tooltip gives its die temperature, pairing zone i with core i. That pairing is a
     /// CONVENTION, not something the SMC states, and on this chip it is provably imperfect: the die
     /// has ten thermal zones and eight live cores (max_cpus=10 with cpu-ids 5 and 9 absent from the
     /// device tree — two fused-off sites), and loading the six performance cores heated zones 0, 1, 3,
     /// 5, 6 and 8, which is neither the contiguous run that core order predicts nor the one that
-    /// physical cpu-id order predicts. So a given cell may be showing a sibling core's zone. What
+    /// physical cpu-id order predicts. So a given column may be giving a sibling core's zone. What
     /// bounds the damage is that the whole signal is small: the six live performance zones sat within
-    /// 2.6 °C of each other at idle and 3.1 °C under load, so a mis-paired cell is off by about as
-    /// much as the feature's entire range. Displaying nothing would cost more than that.
+    /// 2.6 °C of each other at idle and 3.1 °C under load, so a mis-paired figure is off by about as
+    /// much as the feature's entire range. Leaving it out would cost more than that.
     @ViewBuilder
     private var cores: some View {
         if !info.perCoreBusy.isEmpty {
             let temps = info.coreTemperaturesC
-            // Bottom-aligned: a core with no die zone has no figure above its column, and centred in
-            // the row its bar would sit off the others' baseline.
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 2, alignment: .bottom),
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 2),
                                      count: min(info.perCoreBusy.count, 16)), spacing: 4) {
                 ForEach(Array(info.perCoreBusy.enumerated()), id: \.offset) { idx, busy in
-                    VStack(spacing: 1) {
-                        if idx < temps.count {
-                            Text("\(roundedInt(temps[idx]))°")
-                                .font(.system(size: 8))
-                                .monospacedDigit()
-                                .foregroundStyle(coreTempColor(temps[idx]))
-                                .fixedSize()
-                        }
-                        CoreColumn(percent: busy, color: coreColor(idx))
-                        Text("\(roundedInt(busy))%")
-                            .font(.system(size: 8))
-                            .monospacedDigit()
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1).minimumScaleFactor(0.7)
-                    }
-                    .help(coreName(idx))
-                    // One element per core, or VoiceOver reads a grid of unnamed figures.
-                    .accessibilityElement(children: .ignore)
-                    .accessibilityLabel(coreName(idx))
-                    .accessibilityValue("\(roundedInt(busy))%"
-                        + (idx < temps.count ? ", \(roundedInt(temps[idx])) degrees" : ""))
+                    let temp = idx < temps.count ? roundedInt(temps[idx]) : nil
+                    CoreColumn(percent: busy, color: coreColor(idx))
+                        .help("\(coreName(idx)): \(roundedInt(busy))%" + (temp.map { ", \($0)°" } ?? ""))
+                        // One element per core, or VoiceOver reads a grid of unnamed figures.
+                        .accessibilityElement(children: .ignore)
+                        .accessibilityLabel(coreName(idx))
+                        .accessibilityValue("\(roundedInt(busy))%" + (temp.map { ", \($0) degrees" } ?? ""))
                 }
             }
             .padding(.top, 4)
-            if temps.count > info.perCoreBusy.count {
-                // Say so rather than quietly dropping them: the hottest zone on the die may be one
-                // of the ones with no column, and that is the number a throttling machine is
-                // throttling on.
-                Text("\(temps.count) die zones · hottest \(roundedInt(temps.max() ?? 0))°")
-                    .font(.system(size: 9))
-                    .foregroundStyle(.secondary)
-                    .padding(.top, 3)
-            }
         }
     }
-
-    /// Quiet until it matters. A die at 57 °C is not news, so the per-core figure reads as secondary
-    /// text and only takes on a warning colour once the core is genuinely warm. The thresholds are high
-    /// because an Apple-Silicon performance-core die runs hot: idle ~45–55 °C, sustained load ~85–95 °C.
-    private func coreTempColor(_ c: Double) -> Color { c < 75 ? .secondary : (c < 90 ? .orange : .red) }
 
     /// The core's number and cluster: the grid shows the cluster by colour alone.
     private func coreName(_ idx: Int) -> String {
@@ -163,17 +152,18 @@ struct CPUDetailView: View {
         if let sup = info.superPercent {
             StatRow(color: CPUPalette.superCore, label: "Super cores", value: pct(sup))
         }
-        StatRow(color: thermalColor(info.thermalState), label: "Thermal", value: thermalText(info.thermalState))
+        // Only when there is something to say; nominal is in the temperature's tooltip.
+        if info.thermalState != .nominal {
+            StatRow(color: thermalColor(info.thermalState), label: "Thermal",
+                    value: thermalText(info.thermalState))
+        }
         if info.lowPowerMode {
             StatRow(label: "Low Power Mode", value: "On")
-        }
-        if let chip = chipText {
-            StatRow(label: "Chip", value: chip)
         }
     }
 
     /// The marketing name plus the core split, e.g. "Apple M1 Pro (2E/6P)". The split only appears on
-    /// chips that report more than one cluster (Apple Silicon).
+    /// chips that report more than one cluster (Apple Silicon). Shown as the usage ring's tooltip.
     private var chipText: String? {
         guard let name = info.chipName, !name.isEmpty else { return nil }
         return info.clusters.splitLabel.map { "\(name) (\($0))" } ?? name
@@ -236,17 +226,20 @@ struct CPUDetailView: View {
             HStack(spacing: 0) {
                 ForEach(Array(zip(["1 minute", "5 minutes", "15 minutes"],
                                   zip(load.raw, load.perCore)).enumerated()), id: \.offset) { _, item in
+                    let raw = String(format: "%.2f", item.1.0)
+                    // "per core" is load-bearing: unlabelled, this figure would disagree with
+                    // `uptime` and Activity Monitor by a factor of the core count.
+                    let perCore = String(format: "%.2f per core", item.1.1)
                     VStack(spacing: 1) {
                         Text(item.0).font(.system(size: 10)).foregroundStyle(.secondary)
-                        Text(String(format: "%.2f", item.1.0)).font(.system(size: 15, weight: .semibold))
-                            .monospacedDigit()
-                        // "per core" is load-bearing: unlabelled, this figure would disagree with
-                        // `uptime` and Activity Monitor by a factor of the core count.
-                        Text(String(format: "%.2f per core", item.1.1)).font(.system(size: 9))
-                            .monospacedDigit().foregroundStyle(.secondary)
+                        Text(raw).font(.system(size: 15, weight: .semibold)).monospacedDigit()
                     }
                     .frame(maxWidth: .infinity)
-                    .accessibilityElement(children: .combine)
+                    .contentShape(Rectangle())
+                    .help(perCore)
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel(item.0)
+                    .accessibilityValue("\(raw), \(perCore)")
                 }
             }
         }

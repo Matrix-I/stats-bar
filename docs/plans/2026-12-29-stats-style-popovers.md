@@ -42,7 +42,7 @@ Invariant: each of the four popovers shows every figure and chart of its Stats c
 | Network, StatsBar only: IPv6, public IP with flag and its switch, SSID and signal, DNS | in (Task 5), kept |
 | GPU: usage and memory history, processes, FPS, ANE estimate | in (Tasks 1, 2, 3, 5) |
 | GPU, StatsBar only: render, tiler, power, allocated memory, temperature, model, cores, second GPU | in (Task 5), kept |
-| Per-core percentage as text | in (Task 5), kept, under each column |
+| Per-core percentage as text | in (Task 5), in each column's tooltip (user, 2026-12-29) |
 | Battery, Bluetooth and Control Center popovers | none: they use `SectionCaption`, `InfoRow`, `BarView`, which do not change |
 | Menu-bar glyphs, Settings, user-chosen colours, history length and process count, keyboard shortcuts | out (phase 2, user-approved) |
 | Disk popover, menu-bar item and hub row | out (user excluded: done in #62). It shares `ProcessRow`, `ProcessNetworkRates`, `SectionCaption` and `UsageHistory` with this work; see the Impact Map |
@@ -72,7 +72,7 @@ What to apply is `.sdd/slices/slice-{cpu,gpu,ram,net}.patch`, cut from the tasks
 - Each PR also carries its own bullet in the README and its own `actions:` argument in `StatsBarApp.swift`. The README paragraph on the layout names only the popovers done so far.
 - Each PR is checked by itself: the mutants of its own code, `./run_tests.sh`, TYPECHECK for both architectures, `./build_app.sh --no-launch`, the harness (popovers not done yet are rendered too, without `actions:`), and one independent code review. The rest of Task 6 is done for each PR as far as it applies; its grep for removed names finds `historyCapacity` until PR 2, `LegendRow` until PR 3, and `NetworkSection(` and `ProcessTableHeader` until PR 4.
 - The next branch may start before the previous PR is merged, but it is pushed only after it has been rebased onto the `origin/main` that contains that PR. PRs are squash-merged, so rebase with `git rebase --onto origin/main <previous branch>`. A pushed branch is never rewritten: review fixes are further commits.
-- Deviations. What was built differs from the tasks' code here, so the byte-for-byte comparison no longer holds in these places, and slices cut again must keep them. PR 1: the core columns are bottom-aligned, so that they stay level on a chip with fewer die zones than cores; `tempColor` is folded into `coreTempColor`, its only caller; three comments that spoke of the old temperature ring and cells are corrected.
+- Deviations. What was built differs from the tasks' code here, so the byte-for-byte comparison no longer holds in these places, and slices cut again must keep them. PR 1: after the user compared the popover with Stats (2026-12-29), what Stats does not show is not visible in the CPU popover but in tooltips and VoiceOver (die temperature and percentage per core, die zones, load per core, chip, nominal thermal state); the Thermal row shows only when the state is not nominal; the height cap is the visible screen height minus `PopoverMetrics.screenMargin` (40 pt), not `screenShare`; comments that spoke of the old temperature ring and cells, or of where these figures are shown, are corrected.
 - In between, the popovers not done yet keep their old layout. The one visible exception: after PR 1 the GPU popover's old layout shows the new history chart, taller, with a gradient and without its plate, until PR 2. A few comments also speak of all four popovers, or of the old ones, before the PR that makes them true.
 
 ## Impact Map
