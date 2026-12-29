@@ -1,4 +1,5 @@
-# CI — two checks, run in parallel on every push and pull request.
+# CI — two checks, run in parallel on every push to main and every pull request that touches more than
+# documentation.
 #
 # The split matters because the unit tests cover little of the repository: the Swift ones compile
 # Sources/Core only — a small fraction of the tree; README and CLAUDE.md carry the one figure, so it isn't
@@ -13,10 +14,27 @@
 
 name: CI
 
+# Documentation is skipped because nothing here reads it: no test, build or release script opens a file
+# these patterns match, so a run could only repeat the previous result, after waiting for a macOS runner.
+# A run is skipped only when EVERY changed file matches; one file outside the list brings both jobs back.
+# appcast.xml is deliberately not listed: the release script tests check it.
+#
+# A skipped workflow reports no status at all, rather than success. That is fine while the main ruleset
+# requires no checks; making these jobs required would leave every documentation PR waiting forever, so
+# move the filter into the jobs (a job skipped by `if:` counts as passed) before doing that.
+#
+# The two lists must stay the same: they are separate triggers, and a list on one does not apply to the
+# other.
 on:
   push:
     branches: [main]
+    paths-ignore:
+      - 'docs/**'
+      - '**/*.md'
   pull_request:
+    paths-ignore:
+      - 'docs/**'
+      - '**/*.md'
 
 # A second push to the same branch cancels the first — these jobs are a gate, not a record.
 concurrency:
