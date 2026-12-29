@@ -352,4 +352,10 @@ struct FormattingTests {
         #expect(roundedInt(largestExact) == Int(largestExact))
         #expect(roundedInt(-largestExact) == Int(-largestExact))
     }
+
+    @Test("Megahertz read as gigahertz with two decimals")
+    func gigahertz() {
+        #expect(fmtGHz(1809) == "1.81 GHz")
+        #expect(fmtGHz(972) == "0.97 GHz")
+    }
 }

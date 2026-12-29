@@ -147,3 +147,55 @@ struct UsageHistorySummaryTests {
         #expect(UsageHistory(capacity: 4).spokenSummary == "no readings yet")
     }
 }
+
+@Suite("Usage history: timed readings and other units")
+struct UsageHistoryReadingTests {
+
+    private func history(capacity: Int, _ values: [Double]) -> UsageHistory {
+        var h = UsageHistory(capacity: capacity)
+        for v in values { h.append(v) }
+        return h
+    }
+
+    // MARK: Spacing between readings
+
+    @Test("A reading too soon after the last one is dropped, so opening a popover leaves no spike")
+    func tooSoonIsDropped() {
+        var h = UsageHistory(capacity: 10)
+        h.append(20, atNanoseconds: 1_000_000_000)
+        h.append(100, atNanoseconds: 1_005_000_000)
+        h.append(30, atNanoseconds: 1_500_000_000)
+        #expect(h.samples == [20, 30])
+    }
+
+    @Test("A clock that stands still or goes back is refused rather than trapping")
+    func clockNotNewer() {
+        var h = UsageHistory(capacity: 10)
+        h.append(20, atNanoseconds: 2_000_000_000)
+        h.append(30, atNanoseconds: 2_000_000_000)
+        h.append(40, atNanoseconds: 1_000_000_000)
+        #expect(h.samples == [20])
+    }
+
+    @Test("A reading that cannot be drawn does not hold back the next good one")
+    func nonFiniteDoesNotTakeTheSlot() {
+        var h = UsageHistory(capacity: 10)
+        h.append(.nan, atNanoseconds: 1_000_000_000)
+        h.append(30, atNanoseconds: 1_100_000_000)
+        #expect(h.samples == [30])
+    }
+
+    // MARK: Series that are not percentages
+
+    @Test("The peak is the highest sample, and 0 with none")
+    func peak() {
+        #expect(history(capacity: 4, [3, 9, 6]).peak == 9)
+        #expect(UsageHistory(capacity: 4).peak == 0)
+    }
+
+    @Test("The spoken summary uses the caller's units")
+    func spokenInOtherUnits() {
+        let h = history(capacity: 4, [1_000, 3_000])
+        #expect(h.spokenSummary(format: fmtRate) == "latest 3.0 KB/s, average 2.0 KB/s, highest 3.0 KB/s")
+    }
+}

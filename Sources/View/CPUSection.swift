@@ -1,8 +1,8 @@
-// CPUSection.swift — the CPU menu-bar item's popover: a centred "CPU" title, two rings (live
-// usage on the left, die temperature on the right), and a DETAILS block breaking the load into
-// System / User / Idle plus the efficiency- and performance-core averages and uptime. Laid out to
-// mirror the reference design (Stats' CPU tab) but pared down per the brief: no corner icons, two
-// rings instead of three, and no usage-history graph.
+// CPUSection.swift — the CPU menu-bar item's popover, laid out like Stats' CPU popup: the usage ring with
+// temperature, frequency and uptime beside it, the usage history over one column per core, then Details,
+// Frequency, Average load and Top processes. What only StatsBar reads sits in the section it belongs to:
+// each core's die temperature above its column, the chip and thermal pressure in Details, the load per
+// core under the raw figure.
 //
 // Its own menu-bar item and popover (like Network), so it never shares space with the battery
 // panel. The window-visibility reporter tells CPUReader when to switch to its 1 Hz "live" cadence
@@ -12,170 +12,174 @@
 import SwiftUI
 import AppKit
 
-/// Colour key shared by the usage ring's two arcs and the DETAIL rows, matching the reference.
+/// Colour key shared by the ring, the core columns and the detail rows. Stats' defaults.
 enum CPUPalette {
     static let system = Color.red
     static let user = Color.blue
     static let idle = Color.gray.opacity(0.5)
     static let efficiency = Color.teal
-    static let performance = Color.purple
+    static let performance = Color.indigo
     static let superCore = Color.orange
 }
 
 struct CPUDetailView: View {
     @ObservedObject var reader: CPUReader
+    let actions: PopoverActions
 
     private var info: CPUInfo { reader.info }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            Text("CPU")
-                .font(.system(size: 19.5, weight: .semibold))
-                .frame(maxWidth: .infinity, alignment: .center)
-
-            rings
-
-            details
-
+        MetricPopover(title: "CPU", activityMonitorTab: 0, actions: actions,
+                      onVisibilityChange: { reader.setPanelOpen($0) }) {
+            dashboard
+            PopoverCaption("Usage history")
+            HistoryChart(label: "CPU usage history", history: info.history, color: popoverChartColor, height: 70)
             cores
-
+            details
             frequency
-
+            averageLoad
             topProcesses
-
-            Divider()
-
-            HStack {
-                Button("Refresh") { reader.refresh() }
-                Spacer()
-                Button("Quit") { NSApp.terminate(nil) }
-            }
-            .controlSize(.small)
         }
-        .padding(14)
-        .frame(width: 300)
-        .fixedSize(horizontal: false, vertical: true)
-        .background(WindowVisibilityReporter(onChange: { reader.setPanelOpen($0) }))
     }
 
-    // MARK: Rings
+    // MARK: Dashboard
 
+    private var dashboard: some View {
+        Dashboard(figures: [
+            .init(symbol: "thermometer.medium", value: info.temperatureC.map { "\(roundedInt($0))°C" } ?? "—",
+                  caption: "Temperature"),
+            .init(symbol: "waveform.path.ecg", value: info.allFrequencyMHz.map(fmtGHz) ?? "—", caption: "Frequency"),
+            .init(symbol: "clock", value: fmtUptime(info.uptimeSeconds), caption: "Uptime"),
+        ]) {
+            UsageRing(label: "CPU usage", percent: info.usagePercent, segments: [
+                (info.systemPercent / 100, CPUPalette.system),
+                (info.userPercent / 100, CPUPalette.user),
+            ])
+        }
+    }
+
+    // MARK: Cores
+
+    /// One column per logical core: two cluster averages can't tell a single pegged core apart from every
+    /// core at a third. Colour carries the cluster (matching the detail rows). At most sixteen to a line,
+    /// below which a temperature no longer fits over its column; an Ultra gets a second line.
+    ///
+    /// The die temperature sits above each bar, pairing zone i with core i. That pairing is a
+    /// CONVENTION, not something the SMC states, and on this chip it is provably imperfect: the die
+    /// has ten thermal zones and eight live cores (max_cpus=10 with cpu-ids 5 and 9 absent from the
+    /// device tree — two fused-off sites), and loading the six performance cores heated zones 0, 1, 3,
+    /// 5, 6 and 8, which is neither the contiguous run that core order predicts nor the one that
+    /// physical cpu-id order predicts. So a given cell may be showing a sibling core's zone. What
+    /// bounds the damage is that the whole signal is small: the six live performance zones sat within
+    /// 2.6 °C of each other at idle and 3.1 °C under load, so a mis-paired cell is off by about as
+    /// much as the feature's entire range. Displaying nothing would cost more than that.
     @ViewBuilder
-    private var rings: some View {
-        VStack(spacing: 6) {
-            if let subtitle = chipSubtitle {
-                Text(subtitle)
-                    .font(.system(size: 13, weight: .medium))
-                    .foregroundStyle(.primary)
-                    .frame(maxWidth: .infinity, alignment: .center)
-                    .padding(.bottom, 8)
-            }
-
-            HStack(spacing: 28) {
-                usageRing
-                temperatureRing
-            }
-            .frame(maxWidth: .infinity)
-        }
-        .padding(.vertical, 6)
-    }
-
-    /// The chip identity shown above the rings — its marketing name plus the core split, e.g.
-    /// "Apple M1 Pro (2E/6P)". The suffix only appears on chips that report more than one cluster
-    /// (Apple Silicon); an Intel Mac shows just the brand string.
-    private var chipSubtitle: String? {
-        guard let name = info.chipName, !name.isEmpty else { return nil }
-        return info.clusters.splitLabel.map { "\(name) (\($0))" } ?? name
-    }
-
-    private var usageRing: some View {
-        VStack(spacing: 8) {
-            RingGauge(label: "CPU usage", value: "\(roundedInt(info.usagePercent))%", segments: [
-                .init(value: info.systemPercent / 100, color: CPUPalette.system),
-                .init(value: info.userPercent / 100, color: CPUPalette.user),
-            ]) {
-                Text("\(roundedInt(info.usagePercent))%")
-                    .font(.system(size: 22, weight: .semibold))
-                    .monospacedDigit()
-            }
-            .frame(width: 86, height: 86)
-
-            Text("Usage").font(.system(size: 13, weight: .medium)).foregroundStyle(.primary)
-                .accessibilityHidden(true)   // part of the ring's name
-        }
-    }
-
-    private var temperatureRing: some View {
-        VStack(spacing: 8) {
-            RingGauge(label: "CPU temperature",
-                      value: info.temperatureC.map { "\(roundedInt($0)) degrees" } ?? "not available",
-                      segments: [
-                .init(value: (info.temperatureC ?? 0) / 100, color: tempColor(info.temperatureC)),
-            ]) {
-                Group {
-                    if let t = info.temperatureC {
-                        Text("\(roundedInt(t))°")
-                            .font(.system(size: 22, weight: .semibold))
+    private var cores: some View {
+        if !info.perCoreBusy.isEmpty {
+            let temps = info.coreTemperaturesC
+            // Bottom-aligned: a core with no die zone has no figure above its column, and centred in
+            // the row its bar would sit off the others' baseline.
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 2, alignment: .bottom),
+                                     count: min(info.perCoreBusy.count, 16)), spacing: 4) {
+                ForEach(Array(info.perCoreBusy.enumerated()), id: \.offset) { idx, busy in
+                    VStack(spacing: 1) {
+                        if idx < temps.count {
+                            Text("\(roundedInt(temps[idx]))°")
+                                .font(.system(size: 8))
+                                .monospacedDigit()
+                                .foregroundStyle(coreTempColor(temps[idx]))
+                                .fixedSize()
+                        }
+                        CoreColumn(percent: busy, color: coreColor(idx))
+                        Text("\(roundedInt(busy))%")
+                            .font(.system(size: 8))
                             .monospacedDigit()
-                    } else {
-                        Text("—").font(.system(size: 22, weight: .semibold)).foregroundStyle(.secondary)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1).minimumScaleFactor(0.7)
                     }
+                    .help(coreName(idx))
+                    // One element per core, or VoiceOver reads a grid of unnamed figures.
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel(coreName(idx))
+                    .accessibilityValue("\(roundedInt(busy))%"
+                        + (idx < temps.count ? ", \(roundedInt(temps[idx])) degrees" : ""))
                 }
             }
-            .frame(width: 86, height: 86)
-
-            Text("Temperature").font(.system(size: 13, weight: .medium)).foregroundStyle(.primary)
-                .accessibilityHidden(true)
+            .padding(.top, 4)
+            if temps.count > info.perCoreBusy.count {
+                // Say so rather than quietly dropping them: the hottest zone on the die may be one
+                // of the ones with no column, and that is the number a throttling machine is
+                // throttling on.
+                Text("\(temps.count) die zones · hottest \(roundedInt(temps.max() ?? 0))°")
+                    .font(.system(size: 9))
+                    .foregroundStyle(.secondary)
+                    .padding(.top, 3)
+            }
         }
     }
 
-    private func tempColor(_ c: Double?) -> Color {
-        guard let c else { return CPUPalette.idle }
-        // Apple-Silicon performance-core die runs hot: idle ~45–55 °C, sustained load ~85–95 °C.
-        return c < 75 ? .green : (c < 90 ? .orange : .red)
+    /// Quiet until it matters. A die at 57 °C is not news, so the per-core figure reads as secondary
+    /// text and only takes on a warning colour once the core is genuinely warm. The thresholds are high
+    /// because an Apple-Silicon performance-core die runs hot: idle ~45–55 °C, sustained load ~85–95 °C.
+    private func coreTempColor(_ c: Double) -> Color { c < 75 ? .secondary : (c < 90 ? .orange : .red) }
+
+    /// The core's number and cluster: the grid shows the cluster by colour alone.
+    private func coreName(_ idx: Int) -> String {
+        let name = "Core \(idx + 1)"
+        switch info.clusters.tier(ofCore: idx) {
+        case .efficiency:  return "\(name), efficiency"
+        case .performance: return "\(name), performance"
+        case .superCore:   return "\(name), super"
+        case nil:          return name
+        }
+    }
+
+    /// Which indices belong to which cluster is CPUClusters' to say, since that order is not the
+    /// speed order. A chip that reports no cluster split (Intel) gets one flat colour
+    /// rather than a misleading teal/purple division.
+    private func coreColor(_ idx: Int) -> Color {
+        switch info.clusters.tier(ofCore: idx) {
+        case .efficiency:  return CPUPalette.efficiency
+        case .performance: return CPUPalette.performance
+        case .superCore:   return CPUPalette.superCore
+        case nil:          return CPUPalette.user
+        }
     }
 
     // MARK: Details
 
     @ViewBuilder
     private var details: some View {
-        SectionCaption("DETAILS")
-        VStack(spacing: 6) {
-            LegendRow(color: CPUPalette.system, label: "System", value: pct(info.systemPercent))
-            LegendRow(color: CPUPalette.user, label: "User", value: pct(info.userPercent))
-            LegendRow(color: CPUPalette.idle, label: "Idle", value: pct(info.idlePercent))
-
-            if let eff = info.efficiencyPercent {
-                LegendRow(color: CPUPalette.efficiency, label: "Efficiency cores", value: pct(eff))
-            }
-            if let perf = info.performancePercent {
-                LegendRow(color: CPUPalette.performance, label: "Performance cores", value: pct(perf))
-            }
-            if let sup = info.superPercent {
-                LegendRow(color: CPUPalette.superCore, label: "Super cores", value: pct(sup))
-            }
-
-            LegendRow(color: thermalColor(info.thermalState), label: "Thermal",
-                      value: thermalText(info.thermalState))
-            if info.lowPowerMode {
-                InfoRow(label: "Low Power Mode", value: "On")
-            }
-            if info.loadAverage.count == 3 {
-                // "/ core" is load-bearing, not decoration: `uptime`, Activity Monitor and every
-                // other tool print the RAW load average, so an unqualified "Load avg" here would
-                // disagree with all of them by a factor of coreCount and look like a bug.
-                InfoRow(label: "Load avg / core (1/5/15m)", value: loadText(info.loadAverage))
-            }
-            InfoRow(label: "Uptime", value: fmtUptime(info.uptimeSeconds))
+        PopoverCaption("Details")
+        StatRow(color: CPUPalette.system, label: "System", value: pct(info.systemPercent))
+        StatRow(color: CPUPalette.user, label: "User", value: pct(info.userPercent))
+        StatRow(color: CPUPalette.idle, label: "Idle", value: pct(info.idlePercent))
+        if let eff = info.efficiencyPercent {
+            StatRow(color: CPUPalette.efficiency, label: "Efficiency cores", value: pct(eff))
+        }
+        if let perf = info.performancePercent {
+            StatRow(color: CPUPalette.performance, label: "Performance cores", value: pct(perf))
+        }
+        if let sup = info.superPercent {
+            StatRow(color: CPUPalette.superCore, label: "Super cores", value: pct(sup))
+        }
+        StatRow(color: thermalColor(info.thermalState), label: "Thermal", value: thermalText(info.thermalState))
+        if info.lowPowerMode {
+            StatRow(label: "Low Power Mode", value: "On")
+        }
+        if let chip = chipText {
+            StatRow(label: "Chip", value: chip)
         }
     }
 
-    private func pct(_ v: Double) -> String { String(format: "%.0f%%", v) }
-
-    /// Per-core load, so 1.00 means "exactly as much runnable work as this machine has cores".
-    private func loadText(_ v: [Double]) -> String {
-        v.map { String(format: "%.2f", $0) }.joined(separator: " / ")
+    /// The marketing name plus the core split, e.g. "Apple M1 Pro (2E/6P)". The split only appears on
+    /// chips that report more than one cluster (Apple Silicon).
+    private var chipText: String? {
+        guard let name = info.chipName, !name.isEmpty else { return nil }
+        return info.clusters.splitLabel.map { "\(name) (\($0))" } ?? name
     }
+
+    private func pct(_ v: Double) -> String { "\(roundedInt(v))%" }
 
     private func thermalText(_ s: ProcessInfo.ThermalState) -> String {
         switch s {
@@ -201,133 +205,84 @@ struct CPUDetailView: View {
         }
     }
 
-    // MARK: Cores
-
-    /// One mini-bar per logical core — the view MenuMeters and iStat Menus are known for, and the
-    /// only place the load's actual shape is visible: two cluster averages can't tell a single pegged
-    /// core apart from every core at a third. The reader already computes this array to derive those
-    /// averages, so the section costs no extra sampling. Four columns keeps an 8- or 10-core chip to
-    /// two rows; colour carries the cluster (matching the DETAILS rows), so no per-cell label is
-    /// needed to tell efficiency from performance.
-    ///
-    /// The die temperature sits above each bar, pairing zone i with core i. That pairing is a
-    /// CONVENTION, not something the SMC states, and on this chip it is provably imperfect: the die
-    /// has ten thermal zones and eight live cores (max_cpus=10 with cpu-ids 5 and 9 absent from the
-    /// device tree — two fused-off sites), and loading the six performance cores heated zones 0, 1, 3,
-    /// 5, 6 and 8, which is neither the contiguous run that core order predicts nor the one that
-    /// physical cpu-id order predicts. So a given cell may be showing a sibling core's zone. What
-    /// bounds the damage is that the whole signal is small: the six live performance zones sat within
-    /// 2.6 °C of each other at idle and 3.1 °C under load, so a mis-paired cell is off by about as
-    /// much as the feature's entire range. Displaying nothing would cost more than that.
-    @ViewBuilder
-    private var cores: some View {
-        if !info.perCoreBusy.isEmpty {
-            let temps = info.coreTemperaturesC
-            SectionCaption("CORES")
-            VStack(spacing: 6) {
-                LazyVGrid(columns: Array(repeating: GridItem(spacing: 8), count: 4), spacing: 8) {
-                    ForEach(Array(info.perCoreBusy.enumerated()), id: \.offset) { idx, busy in
-                        VStack(spacing: 3) {
-                            if idx < temps.count {
-                                Text("\(roundedInt(temps[idx]))°")
-                                    .font(.system(size: 9))
-                                    .monospacedDigit()
-                                    .foregroundStyle(coreTempColor(temps[idx]))
-                            }
-                            BarView(label: coreName(idx), pct: busy, color: coreColor(idx))
-                            Text("\(roundedInt(busy))%")
-                                .font(.system(size: 9))
-                                .monospacedDigit()
-                                .foregroundStyle(.secondary)
-                        }
-                        // One element per core, or VoiceOver reads a grid of unnamed figures.
-                        .accessibilityElement(children: .ignore)
-                        .accessibilityLabel(coreName(idx))
-                        .accessibilityValue("\(roundedInt(busy))%"
-                            + (idx < temps.count ? ", \(roundedInt(temps[idx])) degrees" : ""))
-                    }
-                }
-                if temps.count > info.perCoreBusy.count {
-                    // Say so rather than quietly dropping them: the hottest zone on the die may be one
-                    // of the ones with no cell, and that is the number a throttling machine is
-                    // throttling on.
-                    Text("\(temps.count) die zones · hottest \(roundedInt(temps.max() ?? 0))°")
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                }
-            }
-        }
-    }
-
-    /// Quiet until it matters. A die at 57 °C is not news, so the per-core figure reads as secondary
-    /// text and only takes on the temperature ring's warning colours once the core is genuinely warm.
-    private func coreTempColor(_ c: Double) -> Color { c < 75 ? .secondary : tempColor(c) }
-
-    /// The core's number and cluster: the grid shows the cluster by colour alone.
-    private func coreName(_ idx: Int) -> String {
-        let name = "Core \(idx + 1)"
-        switch info.clusters.tier(ofCore: idx) {
-        case .efficiency:  return "\(name), efficiency"
-        case .performance: return "\(name), performance"
-        case .superCore:   return "\(name), super"
-        case nil:          return name
-        }
-    }
-
-    /// Which indices belong to which cluster is CPUClusters' to say, since that order is not the
-    /// speed order. A chip that reports no cluster split (Intel) gets one flat colour
-    /// rather than a misleading teal/purple division.
-    private func coreColor(_ idx: Int) -> Color {
-        switch info.clusters.tier(ofCore: idx) {
-        case .efficiency:  return CPUPalette.efficiency
-        case .performance: return CPUPalette.performance
-        case .superCore:   return CPUPalette.superCore
-        case nil:          return CPUPalette.user
-        }
-    }
-
     // MARK: Frequency
 
     @ViewBuilder
     private var frequency: some View {
         // Only render when IOReport gave us a reading (nil on Intel / unsupported macOS).
         if let all = info.allFrequencyMHz {
-            SectionCaption("FREQUENCY")
-            VStack(spacing: 6) {
-                InfoRow(label: "All cores", value: mhz(all))
-                if let eff = info.efficiencyFrequencyMHz {
-                    LegendRow(color: CPUPalette.efficiency, label: "Efficiency cores", value: mhz(eff))
-                }
-                if let perf = info.performanceFrequencyMHz {
-                    LegendRow(color: CPUPalette.performance, label: "Performance cores", value: mhz(perf))
-                }
-                if let sup = info.superFrequencyMHz {
-                    LegendRow(color: CPUPalette.superCore, label: "Super cores", value: mhz(sup))
-                }
+            PopoverCaption("Frequency")
+            StatRow(label: "All cores", value: mhz(all))
+            if let eff = info.efficiencyFrequencyMHz {
+                StatRow(color: CPUPalette.efficiency, label: "Efficiency cores", value: mhz(eff))
+            }
+            if let perf = info.performanceFrequencyMHz {
+                StatRow(color: CPUPalette.performance, label: "Performance cores", value: mhz(perf))
+            }
+            if let sup = info.superFrequencyMHz {
+                StatRow(color: CPUPalette.superCore, label: "Super cores", value: mhz(sup))
             }
         }
     }
 
     private func mhz(_ v: Double) -> String { "\(roundedInt(v)) MHz" }
 
+    // MARK: Average load
+
+    @ViewBuilder
+    private var averageLoad: some View {
+        if let load = info.loadAverages {
+            PopoverCaption("Average load")
+            HStack(spacing: 0) {
+                ForEach(Array(zip(["1 minute", "5 minutes", "15 minutes"],
+                                  zip(load.raw, load.perCore)).enumerated()), id: \.offset) { _, item in
+                    VStack(spacing: 1) {
+                        Text(item.0).font(.system(size: 10)).foregroundStyle(.secondary)
+                        Text(String(format: "%.2f", item.1.0)).font(.system(size: 15, weight: .semibold))
+                            .monospacedDigit()
+                        // "per core" is load-bearing: unlabelled, this figure would disagree with
+                        // `uptime` and Activity Monitor by a factor of the core count.
+                        Text(String(format: "%.2f per core", item.1.1)).font(.system(size: 9))
+                            .monospacedDigit().foregroundStyle(.secondary)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .accessibilityElement(children: .combine)
+                }
+            }
+        }
+    }
+
     // MARK: Top processes
 
     @ViewBuilder
     private var topProcesses: some View {
-        SectionCaption("TOP PROCESSES")
+        PopoverCaption("Top processes")
         if info.topProcesses.isEmpty {
-            Text("Reading…")
-                .font(.caption2).foregroundStyle(.secondary)
-                .frame(maxWidth: .infinity, alignment: .leading)
+            ProcessTablePlaceholder(text: "Reading…")
         } else {
-            VStack(spacing: 6) {
-                ProcessTableHeader()
-                ForEach(info.topProcesses) { p in
-                    ProcessRow(pid: p.pid, icon: p.icon, name: p.name,
-                               value: String(format: "%.1f%%", p.cpuPercent))
-                }
+            StatProcessTableHeader(columns: [.text("Usage")])
+            ForEach(info.topProcesses) { p in
+                StatProcessRow(pid: p.pid, icon: p.icon, name: p.name,
+                               figures: [.init(text: String(format: "%.1f%%", p.cpuPercent))])
             }
         }
+    }
+}
+
+/// One core's share as a column filled from the bottom.
+private struct CoreColumn: View {
+    let percent: Double
+    let color: Color
+
+    var body: some View {
+        GeometryReader { geo in
+            ZStack(alignment: .bottom) {
+                Rectangle().fill(Color.primary.opacity(0.12))
+                Rectangle().fill(color.gradient)
+                    .frame(height: geo.size.height * min(max(percent, 0), 100) / 100)
+            }
+        }
+        .frame(height: 46)
+        .clipShape(RoundedRectangle(cornerRadius: 3))
     }
 }

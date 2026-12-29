@@ -5,9 +5,9 @@
 **Goal:** The CPU, RAM, Network and GPU popovers look like Stats 3.1.6's and show what Stats shows, without losing what only StatsBar shows.
 **Architecture:** New arithmetic (history rings, two-way chart geometry, GPU share per process, frame rate, Neural Engine estimate) is pure and lives in `Sources/Core` with tests. Readers feed it. One shared frame, `MetricPopover`, carries the header, the dashboard, the rows and the charts of the four popovers. No ADR: no boundary or format changes.
 **Tech Stack:** Swift, SwiftUI, IOKit, private IOReport (already used), swift-testing through `./run_tests.sh`, `build_app.sh`.
-**Branch:** `feature/stats-style-popovers`, from `origin/main`.
+**Branch:** one per metric, see Delivery.
 
-**Plan review:** Approved, round 4. Rounds 3 and 4 covered what changed when the plan was moved from `a00d5f3` to `585f2a6`: round 3 found 1 Important (nothing checked the spoken column names), fixed and confirmed in round 4. Round 2, on the original: 0 Critical, 2 Important. (a) Two diffs `git apply` refused: fixed, not re-reviewed; every block was applied with `git apply` to a clean copy and matches the tested prototype. (b) Intel rows "Scheduler limit" and "Speed limit": the user agreed to leave them out. The reviewer's recommendations were taken in the same edit. rejected: none
+**Plan review:** Approved, round 6. Rounds 5 and 6 covered the Delivery section: 1 Important (the text still said to apply the blocks as written), fixed. Rounds 3 and 4 covered what changed when the plan was moved from `a00d5f3` to `585f2a6`: round 3 found 1 Important (nothing checked the spoken column names), fixed and confirmed in round 4. Round 2, on the original: 0 Critical, 2 Important. (a) Two diffs `git apply` refused: fixed, not re-reviewed; every block was applied with `git apply` to a clean copy and matches the tested prototype. (b) Intel rows "Scheduler limit" and "Speed limit": the user agreed to leave them out. The reviewer's recommendations were taken in the same edit. rejected: none
 
 ## Confirmed Requirements
 
@@ -22,10 +22,11 @@ The user asked for StatsBar to match Stats in "both features and GUI" and accept
 7. The core-order bug (see Prerequisite) is fixed first, in its own PR. Done: #60.
 8. Stats' Intel-only rows "Scheduler limit" and "Speed limit" are left out.
 9. Disk is not part of this plan: it was done separately (#62) and already follows Stats. None of its files change, and it keeps its look and behaviour.
+10. Each metric is its own PR (user, 2026-12-29). See Delivery.
 
 ## Decision Log
 
-Not posted: there is no ticket system. For the PR description: the nine decisions above, and that they reverse two notes in the code (`CPUSection.swift:3-5`, no history graph and no corner icons; `GPUSection.swift:11-20`, no ANE and no FPS).
+Not posted: there is no ticket system. For the PR description: the decisions above that concern it, and that they reverse two notes in the code (`CPUSection.swift:3-5`, no history graph and no corner icons; `GPUSection.swift:11-20`, no ANE and no FPS).
 
 ## Scope Map
 
@@ -54,6 +55,25 @@ Invariant: each of the four popovers shows every figure and chart of its Stats c
 ## Prerequisite
 
 Met. On three-tier chips the core order was wrong in the shipped app: on this M6, logical CPUs 0-5 are Efficiency, 6-7 Super and 8-11 Performance. #60 fixed `CPUClusters.tier(ofCore:)` and `CPULoad.between`, and #61 the clocks per tier. The code here calls the same functions and needs no change for it. Start Task 1 from an `origin/main` that contains `585f2a6`.
+
+## Delivery
+
+One PR per metric, merged in this order. The tasks below are grouped by layer and stay the reference for the code; each PR takes the parts of them listed here, tests first. After the fourth, the tree is the same, byte for byte, as with Tasks 1 to 6 applied at once.
+
+What to apply is `.sdd/slices/slice-{cpu,gpu,ram,net}.patch`, cut from the tasks' code, each relative to the one before; every state in between was typechecked and tested. `.sdd/` is not in git. If the patches are missing, cut them again: apply all the tasks to a copy of `585f2a6`, take whole files by the table, and split `MetricPopover.swift`, `Components.swift`, `StatsBarApp.swift` and `README.md` by hand. Then run the same checks and the byte-for-byte comparison before using them.
+
+| PR | Branch | Contents |
+|---|---|---|
+| 1 CPU | `feature/cpu-popover` | Task 1: `UsageHistory`, `LoadAverages`, `fmtGHz`. Task 4: `CPUInfo`, `CPUReader`. Task 5: `CPUSection`, `HistoryChart`, `PopoverActions` in the app, and `MetricPopover.swift` without the network charts and `CaptionButton`; this plan |
+| 2 GPU | `feature/gpu-popover` | Tasks 2 and 3. Task 5: `GPUSection` |
+| 3 RAM | `feature/ram-popover` | Task 4: `MemoryInfo`, `MemoryReader`. Task 5: `MemorySection`, removal of `LegendRow` |
+| 4 Network | `feature/network-popover` | Task 1: `RateHistory`, `ConnectivityHistory`, `ThroughputTracker`, `ProcessNetworkRates`. Task 4: `NetworkInfo`, `NetworkReader`. Task 5: `NetworkSection`, `RateHistoryChart`, `ConnectivityGrid`, `CaptionButton`, removal of `ProcessTableHeader`, the comments on what only Disk still uses |
+
+- Each PR also carries its own bullet in the README and its own `actions:` argument in `StatsBarApp.swift`. The README paragraph on the layout names only the popovers done so far.
+- Each PR is checked by itself: the mutants of its own code, `./run_tests.sh`, TYPECHECK for both architectures, `./build_app.sh --no-launch`, the harness (popovers not done yet are rendered too, without `actions:`), and one independent code review. The rest of Task 6 is done for each PR as far as it applies; its grep for removed names finds `historyCapacity` until PR 2, `LegendRow` until PR 3, and `NetworkSection(` and `ProcessTableHeader` until PR 4.
+- The next branch may start before the previous PR is merged, but it is pushed only after it has been rebased onto the `origin/main` that contains that PR. PRs are squash-merged, so rebase with `git rebase --onto origin/main <previous branch>`. A pushed branch is never rewritten: review fixes are further commits.
+- Deviations. What was built differs from the tasks' code here, so the byte-for-byte comparison no longer holds in these places, and slices cut again must keep them. PR 1: the core columns are bottom-aligned, so that they stay level on a chip with fewer die zones than cores; `tempColor` is folded into `coreTempColor`, its only caller; three comments that spoke of the old temperature ring and cells are corrected.
+- In between, the popovers not done yet keep their old layout. The one visible exception: after PR 1 the GPU popover's old layout shows the new history chart, taller, with a gradient and without its plate, until PR 2. A few comments also speak of all four popovers, or of the old ones, before the PR that makes them true.
 
 ## Impact Map
 
@@ -93,11 +113,11 @@ Met. On three-tier chips the core order was wrong in the shipped app: on this M6
 ## Global Constraints
 
 - Rules: `CLAUDE.md` in the repo (pure logic in `Sources/Core`, comments say why) and `~/.claude/CLAUDE.md`.
-- Commit policy: commit only when the user asks. Each task ends with a "Ready to commit" line and no `git commit`. No attribution lines or co-author trailers.
+- Commit policy: one PR per metric, as the user asked, with one commit plus any review fixes; Claude does not merge. The "Ready to commit" lines of the tasks no longer apply. No attribution lines or co-author trailers.
 - No Disk file changes: `Sources/View/DiskSection.swift`, `Sources/Reader/{DiskReader,DiskDevice,ProcessDisk}.swift`, `Sources/Core/{DiskActivity,DiskCapacity,DiskCounters,NVMeHealthLog}.swift`, `Sources/Model/DiskInfo.swift` and their tests.
 - No code is copied from Stats (MIT). Sizes, order, colours and the rough ANE maximums are taken from it as facts, and the README credits it.
 - Never start, stop or replace the running StatsBar or Stats; `./build_app.sh --no-launch` only.
-- The code blocks were compiled and run as written, in this order, against `585f2a6`. Apply them verbatim. If a diff does not apply because `main` moved, stop and report.
+- The code blocks were compiled and run as written, in this order, against `585f2a6`. They are the reference; what an executor applies is the slice of its PR (see Delivery), unchanged. If a slice does not apply because `main` moved, stop and report.
 - Test target: only `Sources/Core` is compiled by `./run_tests.sh`. Tasks 3 to 5 touch the other layers, so their check is the typecheck below and the harness of Task 5, which runs the real readers against the real system.
 - Typecheck command, called TYPECHECK below:
 

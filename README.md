@@ -74,8 +74,9 @@ Seven further menu-bar items are optional, each with its own popover:
   speeds are pinned above it, each shown against its own floor and ceiling rather than as a bare RPM.
   With the optional fan helper they can also be set, to Max or by hand; the manual setting ends by itself
   when macOS reports serious or critical thermal pressure.
-- **CPU** — per-logical-core usage with that core's die temperature, frequency, thermal pressure, Low Power
-  Mode, load average divided by core count, and the top processes (right-click one to quit it).
+- **CPU** — usage history, per-logical-core usage with that core's die temperature, frequency, thermal
+  pressure, Low Power Mode, load average (raw and per core), and the top processes (right-click one to
+  quit it).
 - **GPU** — device, render and tiler utilisation as three rings over a usage-history chart, plus the
   model, shader-core count, power draw and the memory the driver has mapped. The three utilisation
   figures are kept separate because they answer different questions: a Metal compute kernel pegs the
@@ -91,6 +92,11 @@ Seven further menu-bar items are optional, each with its own popover:
   live throughput and session totals.
 - **Bluetooth** — connected accessories and their battery levels, including BLE devices that
   `system_profiler` does not report.
+
+The layout of the CPU popover follows [Stats](https://github.com/exelban/stats) by Serhiy Mytrovtsiy;
+the code is StatsBar's own. The button at the top left opens Activity Monitor and the one at the top
+right opens the hub, where Quit is. History is kept only while StatsBar runs. It is sampled every second
+with a popover open and more slowly otherwise, so its points are not evenly spaced in time.
 
 **Attached displays** are listed in the StatsBar hub rather than getting an item of their own — they're
 event-driven, so there is nothing to poll: name, the resolution System Settings shows, the panel's real

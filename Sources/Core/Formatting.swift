@@ -68,6 +68,9 @@ func fmtUptime(_ seconds: Double) -> String {
     return plural(mins, "minute")
 }
 
+/// Megahertz → "1.81 GHz", for the CPU popover's headline.
+func fmtGHz(_ mhz: Double) -> String { String(format: "%.2f GHz", mhz / 1000) }
+
 /// Bytes → "x.xx GB" using binary GiB (÷1024³), matching how macOS labels RAM (a 16 GiB Mac reads "16.00 GB").
 func fmtGB(_ bytes: UInt64) -> String {
     String(format: "%.2f GB", Double(bytes) / 1_073_741_824)
