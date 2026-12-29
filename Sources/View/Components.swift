@@ -61,7 +61,7 @@ struct SectionCaption<Trailing: View>: View {
 /// A circular gauge: a faint full-circle track with one or more coloured arcs starting at 12
 /// o'clock and running clockwise, plus arbitrary centre content. The CPU popover's usage ring is built
 /// on it (a red System arc followed by a blue User arc, tying the ring to the coloured Details rows
-/// below), as are the GPU ring and the rings of the memory and Disk panels. Segment values are fractions of the
+/// below), as are the GPU and memory rings and the Disk panel's. Segment values are fractions of the
 /// full circle (0…1) and are laid down cumulatively.
 struct RingGauge<Center: View>: View {
     struct Segment { let value: Double; let color: Color }
@@ -148,27 +148,7 @@ struct InfoRow: View {
     }
 }
 
-/// A colour-keyed legend row: a small rounded square tying the row to its chart segment, the label in
-/// white, and a right-aligned value. Shared by the CPU DETAIL rows and the Memory legend so the two
-/// popovers read identically — it was copy-pasted as CPUStatRow / MemoryLegendRow before.
-struct LegendRow: View {
-    let color: Color
-    let label: String
-    let value: String
-
-    var body: some View {
-        HStack {
-            RoundedRectangle(cornerRadius: 2).fill(color)
-                .frame(width: 9, height: 9)
-            Text(label).foregroundStyle(.primary)
-            Spacer()
-            ValueText(value: value)
-        }
-        .font(.system(size: 12))
-    }
-}
-
-// MARK: - TOP PROCESSES table (shared by the CPU and RAM popovers)
+// MARK: - TOP PROCESSES table (shared by the Network and Disk popovers)
 
 /// A process's app icon, or a generic placeholder glyph for the daemons/helpers that own none.
 struct ProcessIcon: View {
@@ -192,7 +172,7 @@ struct ProcessIcon: View {
 }
 
 /// One row of a TOP PROCESSES table: the app icon, the (truncating) process name, and a
-/// right-aligned value — a CPU % on the CPU tab, a memory size on the RAM tab. The Disk tab has two,
+/// right-aligned value — a rate on the Network tab. The Disk tab has two,
 /// read and write, in columns of a fixed width so they line up. Right-clicking a row
 /// that belongs to a GUI app offers to quit it, which is usually what you came to the list to do.
 struct ProcessRow: View {

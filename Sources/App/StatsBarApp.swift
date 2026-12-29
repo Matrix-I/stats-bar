@@ -280,7 +280,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
                       return ("\(pct)", { symbolPercentMenuBarImage(symbol: gpuMenuBarSymbol, percent: pct) })
                   } })
         addMetric(.memory, key: "showMemoryItem",
-                  root: MemoryDetailView(reader: memoryReader),
+                  root: MemoryDetailView(reader: memoryReader, actions: actions),
                   glyph: { [weak self] in self.map { s in
                       let pct = roundedInt(s.memoryReader.info.usagePercent)
                       return ("\(pct)", { symbolPercentMenuBarImage(symbol: "memorychip", percent: pct) })

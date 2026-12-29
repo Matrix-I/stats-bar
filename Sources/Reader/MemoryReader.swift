@@ -1,7 +1,7 @@
 // MemoryReader.swift — the ObservableObject behind the Memory menu-bar item. It publishes a live
 // MemoryInfo built from the Mach VM statistics (App / Wired / Compressed / Free + swap — see
-// MemoryStats) plus the macOS memory-pressure level (kern.memorystatus_vm_pressure_level). Both are
-// a couple of cheap syscalls, so the read runs on the main thread at ~1 Hz.
+// MemoryStats) plus the macOS memory-pressure level and percentage (kern.memorystatus_*). All are
+// a few cheap syscalls, so the read runs on the main thread at ~1 Hz.
 //
 // Like the other readers, it polls a touch faster while the popover or the Control Center is open (so
 // the figures move smoothly) and drops back to a lazy cadence when closed — the menu-bar percentage
@@ -30,7 +30,9 @@ final class MemoryReader: ObservableObject {
     // re-running ps. cachedTop is touched on the main thread only. Mirrors CPUReader.
     private var cachedTop: [MemoryProcess] = []
     private lazy var topRead = ThrottledBackgroundValue<[MemoryProcess]>(label: "MemoryReader.top", every: 2)
-    nonisolated private static let topCount = 6
+    nonisolated private static let topCount = 8
+
+    private var history = UsageHistory(capacity: UsageHistory.standardCapacity)
 
     init() {
         refresh()
@@ -75,6 +77,9 @@ final class MemoryReader: ObservableObject {
         guard audience.isWatched || itemVisible else { return }
         guard var out = MemoryStats.read() else { return }
         out.pressure = Self.pressureLevel()
+        out.pressurePercent = memoryPressurePercent(freeLevel: Sysctl.int("kern.memorystatus_level"))
+        history.append(out.usagePercent, atNanoseconds: DispatchTime.now().uptimeNanoseconds)
+        out.history = history
 
         // Top memory consumers — popover-only (a ps spawn); publish the last list we have.
         if audience.wantsDetail { maybeReadTopProcesses() }
@@ -117,7 +122,7 @@ final class MemoryReader: ObservableObject {
         }
         // Identity is resolved only for the survivors, and that order is load-bearing:
         // NSRunningApplication(processIdentifier:) is a lookup per pid, so hoisting it above the rank
-        // would turn six of them into one for every process on the machine — about 840 here.
+        // would turn eight of them into one for every process on the machine — about 840 here.
         return ProcessMemoryRanking.top(count, from: samples).map { sample in
             let (name, icon) = ProcessList.identity(pid: sample.pid, fallback: sample.command)
             return MemoryProcess(pid: sample.pid, name: name, bytes: sample.effectiveBytes, icon: icon)
@@ -145,7 +150,7 @@ final class MemoryReader: ObservableObject {
 
     /// The macOS memory-pressure level. The sysctl returns the dispatch-source constants
     /// (1 = normal, 2 = warning, 4 = critical); a read failure or any unexpected value is treated as
-    /// normal so the ring never falsely alarms.
+    /// normal so the popover never falsely alarms.
     private static func pressureLevel() -> MemoryPressure {
         switch Sysctl.int("kern.memorystatus_vm_pressure_level") {
         case 4:  return .critical

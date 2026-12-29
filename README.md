@@ -85,7 +85,10 @@ Seven further menu-bar items are optional, each with its own popover:
   reaching all displays together, not the refresh rate. On chips that publish the Neural Engine's energy,
   its load is an estimate, shown once the engine has been used; on other Apple silicon, the M6 among them,
   it reads 0 %, as in Stats, and the tooltip says so (see `Sources/View/GPUSection.swift`).
-- **Memory** — App / Wired / Compressed / Cached Files / Free, with the same per-process list.
+- **Memory** — usage history, App / Wired / Compressed / Free, memory pressure, swap, and the processes
+  using the most memory. Used and Free are counted as Stats counts them, so Free includes the file cache.
+  Cached files, the unused pages, reserved and installed RAM and Activity Monitor's Used are in the usage
+  ring's tooltip.
 - **Disk** — the startup disk: free space as Finder counts it, live read and write rates over a history
   chart, bytes moved since startup, file system and connection, and the processes behind the traffic. An
   NVMe drive adds its SMART record: temperature, remaining endurance, lifetime totals, power cycles and
@@ -96,7 +99,7 @@ Seven further menu-bar items are optional, each with its own popover:
 - **Bluetooth** — connected accessories and their battery levels, including BLE devices that
   `system_profiler` does not report.
 
-The layout of the CPU and GPU popovers follows [Stats](https://github.com/exelban/stats) by Serhiy
+The layout of the CPU, GPU and Memory popovers follows [Stats](https://github.com/exelban/stats) by Serhiy
 Mytrovtsiy; the code is StatsBar's own. In each, the button at the top left opens Activity Monitor and
 the one at the top right opens the hub, where Quit is. History is kept only while StatsBar runs. Each
 metric is sampled every second while its popover or the hub is open, more slowly otherwise, and not at
